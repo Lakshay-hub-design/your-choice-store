@@ -11,6 +11,9 @@ import {
   CheckCircle2,
   LockKeyhole,
   ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
 } from "lucide-react";
 
 import { toast } from "sonner";
@@ -61,6 +64,10 @@ function CheckoutContent() {
   const shippingRequestIdRef = useRef(0);
 
   const [paymentFailed, setPaymentFailed] = useState(false);
+
+  const [mobileStep, setMobileStep] = useState(1);
+
+  const [isMobileSummaryOpen, setIsMobileSummaryOpen] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
 
@@ -445,7 +452,9 @@ function CheckoutContent() {
             PROGRESS
         ================================== */}
 
-        <CheckoutProgress paymentCompleted={Boolean(paymentData)} />
+        <div className="hidden lg:block">
+          <CheckoutProgress paymentCompleted={Boolean(paymentData)} />
+        </div>
 
         {/* ==================================
             ERROR
@@ -467,13 +476,247 @@ function CheckoutContent() {
             MAIN GRID
         ================================== */}
 
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-          {/* ==================================
-              LEFT COLUMN
-          ================================== */}
+        {/* ==================================
+    MOBILE CHECKOUT
+================================== */}
 
+        <div className="space-y-5 pb-22 lg:hidden">
+          {/* Mobile step indicator */}
+          <div className="rounded-2xl border border-[#EDE9E6] bg-white p-4">
+            <div className="flex items-center gap-3">
+              <div className="flex flex-1 items-center gap-2">
+                <div
+                  className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
+                    mobileStep === 1 ? "bg-[#FF5A5F] text-white" : "bg-green-100 text-green-600"
+                  }`}
+                >
+                  {mobileStep === 1 ? "1" : <Check size={16} />}
+                </div>
+
+                <span className="text-xs font-semibold text-[#242424]">Delivery</span>
+              </div>
+
+              <div
+                className={`h-px flex-1 ${mobileStep === 2 ? "bg-[#FF5A5F]" : "bg-[#EDE9E6]"}`}
+              />
+
+              <div className="flex flex-1 items-center justify-end gap-2">
+                <div
+                  className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
+                    mobileStep === 2 ? "bg-[#FF5A5F] text-white" : "bg-[#F3F4F6] text-[#9CA3AF]"
+                  }`}
+                >
+                  2
+                </div>
+
+                <span
+                  className={`text-xs font-semibold ${
+                    mobileStep === 2 ? "text-[#242424]" : "text-[#9CA3AF]"
+                  }`}
+                >
+                  Payment
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ==================================
+      MOBILE STEP 1: ADDRESS
+  ================================== */}
+
+          {mobileStep === 1 && (
+            <>
+              <CheckoutSection
+                number="01"
+                title="Delivery Address"
+                description="Choose where you want your order delivered."
+              >
+                <CheckoutAddressSection
+                  addresses={checkout.addresses || []}
+                  selectedAddressId={selectedAddressId}
+                  onSelect={(addressId) => {
+                    if (paymentData || addressId === selectedAddressId) {
+                      return;
+                    }
+
+                    setShippingError("");
+                    setSelectedAddressId(addressId);
+                  }}
+                />
+
+                {isRefreshingShipping && (
+                  <div className="mt-4 flex items-center gap-2 rounded-xl bg-[#FFF9F5] px-4 py-3 text-xs text-[#6B7280]">
+                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#EDE9E6] border-t-[#FF5A5F]" />
+                    Updating delivery charges...
+                  </div>
+                )}
+              </CheckoutSection>
+
+              <button
+                type="button"
+                disabled={!selectedAddressId || isRefreshingShipping || Boolean(shippingError)}
+                onClick={() => {
+                  setMobileStep(2);
+                  setIsMobileSummaryOpen(false);
+                  setError("");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#f1494e] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Continue to Payment
+                <ArrowLeft size={17} className="rotate-180" />
+              </button>
+            </>
+          )}
+
+          {/* ==================================
+      MOBILE STEP 2: PAYMENT & REVIEW
+  ================================== */}
+
+          {mobileStep === 2 && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileStep(1);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                className="inline-flex items-center gap-2 text-sm font-semibold text-[#6B7280] transition hover:text-[#242424]"
+              >
+                <ArrowLeft size={17} />
+                Back to Delivery Address
+              </button>
+
+              {!paymentData ? (
+                <>
+                  {/* Payment method */}
+                  <CheckoutSection
+                    number="02"
+                    title="Payment Method"
+                    description="Select how you would like to pay."
+                  >
+                    <CheckoutPayment
+                      value={paymentMethod}
+                      onChange={(method) => {
+                        if (paymentData || method === paymentMethod) {
+                          return;
+                        }
+
+                        setShippingError("");
+                        setPaymentMethod(method);
+                      }}
+                    />
+
+                    {isRefreshingShipping && (
+                      <div className="mt-4 flex items-center gap-2 rounded-xl bg-[#FFF9F5] px-4 py-3 text-xs text-[#6B7280]">
+                        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#EDE9E6] border-t-[#FF5A5F]" />
+                        Updating delivery charges...
+                      </div>
+                    )}
+                  </CheckoutSection>
+
+                  {/* Order items */}
+                  <CheckoutSection
+                    number="03"
+                    title="Order Items"
+                    description={`${itemCount} ${
+                      itemCount === 1 ? "item" : "items"
+                    } in your order.`}
+                  >
+                    <CheckoutItems items={checkout.items || []} />
+                  </CheckoutSection>
+
+                  {/* Collapsible Order Summary */}
+                  <section className="overflow-hidden rounded-2xl border border-[#EDE9E6] bg-white shadow-[0_4px_24px_rgba(36,36,36,0.035)]">
+                    <button
+                      type="button"
+                      onClick={() => setIsMobileSummaryOpen((current) => !current)}
+                      aria-expanded={isMobileSummaryOpen}
+                      className="flex w-full items-center justify-between gap-3 p-5 text-left"
+                    >
+                      <div>
+                        <h2 className="text-base font-bold text-[#242424]">Order Summary</h2>
+
+                        <p className="mt-1 text-xs text-[#6B7280]">
+                          {itemCount} {itemCount === 1 ? "item" : "items"} · View price details
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="text-base font-extrabold text-[#242424]">
+                          ₹{formatPrice(checkout.pricing?.grandTotal)}
+                        </span>
+
+                        {isMobileSummaryOpen ? (
+                          <ChevronUp size={20} className="text-[#FF5A5F]" />
+                        ) : (
+                          <ChevronDown size={20} className="text-[#FF5A5F]" />
+                        )}
+                      </div>
+                    </button>
+
+                    {isMobileSummaryOpen && (
+                      <div className="border-t border-[#EDE9E6] p-4 sm:p-5">
+                        <CheckoutSummary
+                          pricing={checkout.pricing}
+                          itemCount={itemCount}
+                          compact
+                          showHeader={false}
+                          showPlaceOrder={false}
+                          showSecurity={false}
+                        />
+                      </div>
+                    )}
+                  </section>
+
+                  <div className="flex items-center justify-center gap-2 pb-2 text-xs text-[#9CA3AF]">
+                    <ShieldCheck size={14} />
+                    <span>Secure & encrypted checkout</span>
+                  </div>
+                </>
+              ) : (
+                <PaymentCard
+                  order={createdOrder}
+                  paymentFailed={paymentFailed}
+                  paymentData={paymentData}
+                  isPlacingOrder={isPlacingOrder}
+                  onSuccess={async (result) => {
+                    const paidOrder = result.data?.order;
+
+                    if (!paidOrder?._id) {
+                      toast.error("Payment succeeded, but order information is unavailable.");
+                      return;
+                    }
+
+                    await useCartStore.getState().fetchCart();
+                    idempotencyKeyRef.current = null;
+
+                    router.replace(`/order-success?order=${paidOrder._id}`);
+                  }}
+                  onFailure={(failure) => {
+                    if (failure?.type === "PAYMENT_FAILED") {
+                      setPaymentFailed(true);
+                    }
+                  }}
+                  onBack={() => {
+                    setPaymentData(null);
+                    setCreatedOrder(null);
+                    setPaymentFailed(false);
+                    idempotencyKeyRef.current = null;
+                  }}
+                />
+              )}
+            </>
+          )}
+        </div>
+
+        {/* ==================================
+    DESKTOP CHECKOUT
+    Existing layout remains unchanged
+================================== */}
+
+        <div className="hidden items-start gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-5">
-            {/* DELIVERY */}
             <CheckoutSection
               number="01"
               title="Delivery Address"
@@ -483,18 +726,13 @@ function CheckoutContent() {
                 addresses={checkout.addresses || []}
                 selectedAddressId={selectedAddressId}
                 onSelect={(addressId) => {
-                  if (paymentData || addressId === selectedAddressId) {
-                    return;
-                  }
-
+                  if (paymentData || addressId === selectedAddressId) return;
                   setShippingError("");
-
                   setSelectedAddressId(addressId);
                 }}
               />
             </CheckoutSection>
 
-            {/* PAYMENT */}
             <CheckoutSection
               number="02"
               title="Payment Method"
@@ -503,12 +741,8 @@ function CheckoutContent() {
               <CheckoutPayment
                 value={paymentMethod}
                 onChange={(method) => {
-                  if (paymentData || method === paymentMethod) {
-                    return;
-                  }
-
+                  if (paymentData || method === paymentMethod) return;
                   setShippingError("");
-
                   setPaymentMethod(method);
                 }}
               />
@@ -521,7 +755,6 @@ function CheckoutContent() {
               )}
             </CheckoutSection>
 
-            {/* ITEMS */}
             <CheckoutSection
               number="03"
               title="Order Items"
@@ -531,11 +764,7 @@ function CheckoutContent() {
             </CheckoutSection>
           </div>
 
-          {/* ==================================
-              RIGHT COLUMN
-          ================================== */}
-
-          <div className="lg:sticky lg:top-8">
+          <div className="sticky top-8">
             {!paymentData ? (
               <CheckoutSummary
                 pricing={checkout.pricing}
@@ -560,12 +789,10 @@ function CheckoutContent() {
 
                   if (!paidOrder?._id) {
                     toast.error("Payment succeeded, but order information is unavailable.");
-
                     return;
                   }
 
                   await useCartStore.getState().fetchCart();
-
                   idempotencyKeyRef.current = null;
 
                   router.replace(`/order-success?order=${paidOrder._id}`);
@@ -586,12 +813,47 @@ function CheckoutContent() {
 
             <div className="mt-4 flex items-center justify-center gap-2 text-xs text-[#9CA3AF]">
               <LockKeyhole size={13} />
-
               <span>Secure & encrypted checkout</span>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Sticky Mobile Place Order Bar */}
+      {mobileStep === 2 && !paymentData && (
+        <div className="fixed right-0 bottom-0 left-0 z-[999] w-full border-t border-[#EDE9E6] bg-white px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] shadow-[0_-6px_24px_rgba(36,36,36,0.08)] lg:hidden">
+          <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-[#6B7280]">Total Amount</p>
+
+              <p className="text-xl font-extrabold tracking-tight text-[#242424]">
+                ₹{formatPrice(checkout.pricing?.grandTotal)}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={
+                !selectedAddressId ||
+                isPlacingOrder ||
+                isRefreshingShipping ||
+                Boolean(shippingError)
+              }
+              onClick={handlePlaceOrder}
+              className="flex h-12 min-w-[155px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-4 text-sm font-bold text-white shadow-[0_6px_18px_rgba(255,90,95,0.18)] transition hover:bg-[#f1494e] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#D1D5DB] disabled:shadow-none"
+            >
+              {isPlacingOrder || isRefreshingShipping ? (
+                <>
+                  <Loader2 size={17} className="animate-spin" />
+                  {isRefreshingShipping ? "Updating..." : "Processing..."}
+                </>
+              ) : (
+                "Place Order"
+              )}
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

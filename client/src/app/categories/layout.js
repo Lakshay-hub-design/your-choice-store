@@ -9,7 +9,7 @@ export default function CategoriesLayout({ children }) {
       {/* Header */}
       <header className="sticky top-0 z-50 bg-white">
         <AnnouncementBar />
-        <Navbar showCategoryDropdown={false} />
+        <Navbar showSearch={false} showCategoryDropdown={false} />
       </header>
 
       {/* Page Content */}

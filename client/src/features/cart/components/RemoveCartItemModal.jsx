@@ -7,7 +7,7 @@ export default function RemoveCartItemModal({ item, isRemoving, onClose, onConfi
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 backdrop-blur-[2px] sm:items-center sm:p-5"
+      className="fixed inset-x-0 top-0 bottom-[60px] z-[100] flex items-end justify-center bg-black/50 backdrop-blur-[2px] sm:inset-0 sm:items-center sm:p-5"
       onClick={() => {
         if (!isRemoving) onClose();
       }}

@@ -33,3 +33,34 @@ body {
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
+
+/* YC Gifts & Toys - Sonner Toast Styling */
+
+.yc-toaster {
+  --width: 360px;
+}
+
+/* Desktop */
+@media (min-width: 1024px) {
+  .yc-toaster {
+    bottom: 24px !important;
+    right: 24px !important;
+  }
+}
+
+/* Mobile */
+@media (max-width: 1023px) {
+  .yc-toaster {
+    top: auto !important;
+    bottom: 120px !important;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    width: calc(100% - 32px) !important;
+    max-width: 400px;
+  }
+
+  .yc-toaster [data-sonner-toast] {
+    width: 100% !important;
+  }
+}

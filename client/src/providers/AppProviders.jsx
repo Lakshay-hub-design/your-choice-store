@@ -33,7 +33,18 @@ export default function AppProviders({ children }) {
 
       {children}
 
-      <Toaster position="top-right" richColors closeButton />
+      <Toaster
+        position="bottom-right"
+        theme="dark"
+        richColors={false}
+        closeButton
+        visibleToasts={4}
+        toastOptions={{
+          duration: 3000,
+          className: "yc-toast",
+        }}
+        className="yc-toaster"
+      />
     </QueryClientProvider>
   );
 }

@@ -13,7 +13,7 @@ import { FaFacebook, FaInstagram } from "react-icons/fa";
 
 export default function Footer() {
   return (
-    <footer className="mt-16 border-t border-[#E5E7EB] bg-white">
+    <footer className="mt-14 border-t border-[#E5E7EB] bg-white">
       <FooterFeatureBar />
 
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">

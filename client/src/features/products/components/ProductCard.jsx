@@ -72,8 +72,12 @@ export default function ProductCard({ product }) {
         return;
       }
 
-      toast.success("Added to cart", {
-        description: product.name,
+      toast.success("Product added to cart!", {
+        description: "Your item is ready in your cart.",
+        action: {
+          label: "View Cart",
+          onClick: () => router.push("/cart"),
+        },
       });
     } catch {
       toast.error("Unable to add product to cart.");

@@ -1,4 +1,4 @@
-import { CheckCircle2, Loader2, ShieldCheck, Tag } from "lucide-react";
+import { Loader2, ShieldCheck, Tag } from "lucide-react";
 
 export default function CheckoutSummary({
   pricing,
@@ -6,33 +6,36 @@ export default function CheckoutSummary({
   disabled,
   isPlacingOrder,
   onPlaceOrder,
+  compact = false,
+  showHeader = true,
+  showPlaceOrder = true,
+  showSecurity = true,
 }) {
   const mrp = pricing.mrpTotal ?? pricing.itemsTotal + (pricing.discount || 0);
-
   const discount = pricing.discount || 0;
   const shippingFee = pricing.shippingFee || 0;
   const tax = pricing.tax || 0;
   const grandTotal = pricing.grandTotal || 0;
 
   return (
-    <aside className="rounded-2xl border border-[#EDE9E6] bg-white p-5 shadow-[0_8px_30px_rgba(36,36,36,0.05)] sm:p-6">
-      {/* ================================
-          HEADER
-      ================================= */}
+    <aside
+      className={
+        compact
+          ? "bg-white"
+          : "rounded-2xl border border-[#EDE9E6] bg-white p-5 shadow-[0_8px_30px_rgba(36,36,36,0.05)] sm:p-6"
+      }
+    >
+      {showHeader && (
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-[#242424]">Order Summary</h2>
 
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-[#242424]">Order Summary</h2>
+          <p className="mt-1 text-sm text-[#6B7280]">
+            {itemCount} {itemCount === 1 ? "product" : "products"} in your order
+          </p>
+        </div>
+      )}
 
-        <p className="mt-1 text-sm text-[#6B7280]">
-          {itemCount} {itemCount === 1 ? "product" : "products"} in your order
-        </p>
-      </div>
-
-      {/* ================================
-          PRICING
-      ================================= */}
-
-      <div className="mt-6 space-y-4">
+      <div className={`${showHeader ? "mt-6" : ""} space-y-4`}>
         <PriceRow label="MRP" value={mrp} />
 
         {discount > 0 && (
@@ -45,7 +48,6 @@ export default function CheckoutSummary({
           <div className="flex items-center justify-between">
             <div>
               <span className="text-sm text-[#6B7280]">GST</span>
-
               <span className="ml-1.5 text-[11px] text-[#9CA3AF]">(included)</span>
             </div>
 
@@ -53,10 +55,6 @@ export default function CheckoutSummary({
           </div>
         )}
       </div>
-
-      {/* ================================
-          SAVINGS
-      ================================= */}
 
       {discount > 0 && (
         <div className="mt-5 flex items-center gap-2 rounded-xl bg-green-50 px-3.5 py-3">
@@ -68,15 +66,7 @@ export default function CheckoutSummary({
         </div>
       )}
 
-      {/* ================================
-          DIVIDER
-      ================================= */}
-
       <div className="my-5 border-t border-[#EDE9E6]" />
-
-      {/* ================================
-          TOTAL
-      ================================= */}
 
       <div className="flex items-end justify-between gap-4">
         <div>
@@ -90,48 +80,40 @@ export default function CheckoutSummary({
         </span>
       </div>
 
-      {/* ================================
-          PLACE ORDER
-      ================================= */}
+      {showPlaceOrder && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onPlaceOrder}
+          className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(255,90,95,0.18)] transition hover:bg-[#f1494e] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#D1D5DB] disabled:shadow-none"
+        >
+          {isPlacingOrder ? (
+            <>
+              <Loader2 size={17} className="animate-spin" />
+              Placing Order...
+            </>
+          ) : (
+            "Place Order"
+          )}
+        </button>
+      )}
 
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onPlaceOrder}
-        className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(255,90,95,0.18)] transition hover:bg-[#f1494e] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#D1D5DB] disabled:shadow-none"
-      >
-        {isPlacingOrder ? (
-          <>
-            <Loader2 size={17} className="animate-spin" />
-            Placing Order...
-          </>
-        ) : (
-          "Place Order"
-        )}
-      </button>
+      {showSecurity && (
+        <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-green-50 p-3.5">
+          <ShieldCheck size={17} className="mt-0.5 shrink-0 text-green-600" />
 
-      {/* ================================
-          SECURITY
-      ================================= */}
+          <div>
+            <p className="text-xs font-medium text-green-700">Secure checkout</p>
 
-      <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-green-50 p-3.5">
-        <ShieldCheck size={17} className="mt-0.5 shrink-0 text-green-600" />
-
-        <div>
-          <p className="text-xs font-medium text-green-700">Secure checkout</p>
-
-          <p className="mt-0.5 text-[11px] leading-4 text-green-600">
-            Your order and payment details are securely processed.
-          </p>
+            <p className="mt-0.5 text-[11px] leading-4 text-green-600">
+              Your order and payment details are securely processed.
+            </p>
+          </div>
         </div>
-      </div>
+      )}
     </aside>
   );
 }
-
-/* ================================
-   PRICE ROW
-================================ */
 
 function PriceRow({ label, value, freeLabel = false, valueClassName = "" }) {
   const isNegative = value < 0;
@@ -151,10 +133,6 @@ function PriceRow({ label, value, freeLabel = false, valueClassName = "" }) {
     </div>
   );
 }
-
-/* ================================
-   CURRENCY FORMATTER
-================================ */
 
 function formatPrice(value) {
   return Number(value || 0).toLocaleString("en-IN", {

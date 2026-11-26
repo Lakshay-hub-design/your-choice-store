@@ -164,9 +164,16 @@ export default function AddressFormModal({ isOpen, onClose, address = null }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-6">
+    <div
+      className="fixed inset-x-0 top-0 bottom-17.5 z-100 flex items-end justify-center bg-black/50 sm:inset-0 sm:items-center sm:p-6"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !isSubmitting) {
+          onClose();
+        }
+      }}
+    >
       {/* Modal */}
-      <div className="max-h-[95vh] w-full overflow-y-auto rounded-t-3xl bg-white sm:max-w-2xl sm:rounded-3xl">
+      <div className="flex max-h-full w-full flex-col overflow-hidden rounded-t-3xl bg-white sm:max-h-[90vh] sm:max-w-2xl sm:rounded-3xl">
         {/* Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#EDE9E6] bg-white px-5 py-4 sm:px-7">
           <div>
@@ -186,7 +193,10 @@ export default function AddressFormModal({ isOpen, onClose, address = null }) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 sm:p-7">
+        <form
+          onSubmit={handleSubmit}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 pb-4 sm:p-7"
+        >
           {/* Location Selection */}
           <div>
             <h3 className="text-sm font-semibold text-[#242424]">Find your address</h3>
@@ -343,12 +353,12 @@ export default function AddressFormModal({ isOpen, onClose, address = null }) {
           )}
 
           {/* Actions */}
-          <div className="mt-7 flex gap-3 border-t border-[#EDE9E6] pt-5">
+          <div className="sticky bottom-0 mt-7 flex gap-3 border-t border-[#EDE9E6] bg-white pt-4 sm:pb-0">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="flex-1 rounded-xl border border-[#EDE9E6] px-5 py-3 text-sm font-semibold text-[#242424] transition hover:bg-[#FFF9F5]"
+              className="flex-1 rounded-xl border border-[#EDE9E6] px-4 py-3 text-sm font-semibold text-[#242424] transition hover:bg-[#FFF9F5] disabled:opacity-50"
             >
               Cancel
             </button>
@@ -356,7 +366,7 @@ export default function AddressFormModal({ isOpen, onClose, address = null }) {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#f24d52] disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#f24d52] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSubmitting && <Loader2 size={17} className="animate-spin" />}
 
