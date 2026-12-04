@@ -614,6 +614,13 @@ const schedulePickupForOrder = async ({ orderId, pickupDate, retry = false }) =>
     order.shipment.pickupTokenNumber = String(pickupTokenNumber);
   }
 
+  // Sync the customer-facing order status.
+  await updateOrderStatusFromShipment({
+    order,
+    shipmentStatus: SHIPMENT_STATUS.PICKUP_SCHEDULED,
+    changedAt: new Date(),
+  });
+
   await order.save();
 
   return {
@@ -721,6 +728,10 @@ const trackOrderShipment = async ({ orderId }) => {
 const mapShiprocketStatus = (status = "") => {
   const normalized = status.toLowerCase().replace(/[_-]/g, " ").trim();
 
+  if (normalized.includes("pickup cancelled") || normalized.includes("pickup canceled")) {
+    return SHIPMENT_STATUS.PICKUP_CANCELLED;
+  }
+
   if (
     normalized.includes("pickup scheduled") ||
     normalized.includes("pickup queued") ||
@@ -753,7 +764,7 @@ const mapShiprocketStatus = (status = "") => {
     return SHIPMENT_STATUS.RTO;
   }
 
-  return SHIPMENT_STATUS.CREATED;
+  return null;
 };
 
 const extractTrackingData = (response) => {

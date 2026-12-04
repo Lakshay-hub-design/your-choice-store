@@ -71,6 +71,10 @@ export default function AdminOrderStatus({ order, onUpdated }) {
 
   const canCancel = ["PLACED", "CONFIRMED", "PROCESSING"].includes(order.orderStatus);
 
+  const canSchedulePickup =
+    order.orderStatus === "CONFIRMED" ||
+    (order.orderStatus === "PROCESSING" && order.shipment?.currentStatus === "PICKUP_CANCELLED");
+
   /*
    * --------------------------------------------------------------------------
    * Order Status
@@ -286,7 +290,7 @@ export default function AdminOrderStatus({ order, onUpdated }) {
         )}
 
         {/* Schedule Pickup */}
-        {order.orderStatus === "CONFIRMED" && (
+        {canSchedulePickup && (
           <div className="mt-5 border-t border-[#F0F0F0] pt-5">
             <p className="text-xs text-[#6B7280]">Next step</p>
 

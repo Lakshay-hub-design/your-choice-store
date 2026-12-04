@@ -17,6 +17,14 @@ const mapShipmentStatus = (status = "") => {
     case "PICKUP RESCHEDULED":
       return SHIPMENT_STATUS.PICKUP_SCHEDULED;
 
+    case "PICKUP CANCELLED":
+    case "PICKUP CANCELED":
+    case "PICKUP CANCELLED BY SELLER":
+    case "PICKUP CANCELLED BY COURIER":
+    case "PICKUP CANCELLED BY SHIPROCKET":
+    case "PICKUP CANCELLED BY CUSTOMER":
+      return SHIPMENT_STATUS.PICKUP_CANCELLED;
+
     case "PICKED UP":
       return SHIPMENT_STATUS.PICKED_UP;
 
@@ -111,9 +119,20 @@ const processShipmentWebhook = async ({ payload }) => {
     };
   }
 
-  const incomingStatus = payload.current_status || payload.shipment_status || "";
+  const shipmentStatusId = Number(payload.shipment_status_id);
 
-  const shipmentStatus = mapShipmentStatus(incomingStatus);
+  let shipmentStatus = null;
+  let isShipmentCancelled = false;
+
+  if (shipmentStatusId === 11) {
+    // Shiprocket shipment cancellation
+    shipmentStatus = SHIPMENT_STATUS.PICKUP_CANCELLED;
+    isShipmentCancelled = true;
+  } else {
+    const incomingStatus = payload.current_status || payload.shipment_status || "";
+
+    shipmentStatus = mapShipmentStatus(incomingStatus);
+  }
 
   if (!shipmentStatus) {
     console.warn("Shiprocket webhook: unsupported status:", incomingStatus);
@@ -129,24 +148,48 @@ const processShipmentWebhook = async ({ payload }) => {
   /*
    * Don't move a shipment backwards.
    */
-  const statusPriority = {
-    [SHIPMENT_STATUS.CREATED]: 10,
-    [SHIPMENT_STATUS.AWB_ASSIGNED]: 20,
-    [SHIPMENT_STATUS.PICKUP_SCHEDULED]: 30,
-    [SHIPMENT_STATUS.PICKED_UP]: 40,
-    [SHIPMENT_STATUS.SHIPPED]: 50,
-    [SHIPMENT_STATUS.IN_TRANSIT]: 60,
-    [SHIPMENT_STATUS.OUT_FOR_DELIVERY]: 70,
-    [SHIPMENT_STATUS.DELIVERED]: 80,
-    [SHIPMENT_STATUS.RTO]: 90,
-  };
+  const currentShipmentStatus = order.shipment.currentStatus;
 
-  const currentPriority = statusPriority[order.shipment.currentStatus] || 0;
+  if (isShipmentCancelled) {
+    const cancellableStatuses = [
+      SHIPMENT_STATUS.AWB_ASSIGNED,
+      SHIPMENT_STATUS.PICKUP_SCHEDULED,
+      SHIPMENT_STATUS.PICKUP_CANCELLED,
+    ];
 
-  const incomingPriority = statusPriority[shipmentStatus] || 0;
+    // Don't let a late cancellation event overwrite a parcel
+    // that has already been collected by the courier.
+    if (cancellableStatuses.includes(currentShipmentStatus)) {
+      order.shipment.currentStatus = SHIPMENT_STATUS.PICKUP_CANCELLED;
 
-  if (incomingPriority >= currentPriority) {
-    order.shipment.currentStatus = shipmentStatus;
+      // Clear old shipment details for rescheduling
+      order.shipment.awbCode = "";
+      order.shipment.courierName = "";
+      order.shipment.trackingUrl = "";
+      order.shipment.labelUrl = "";
+
+      order.shipment.pickupScheduledAt = null;
+      order.shipment.pickupTokenNumber = "";
+    }
+  } else {
+    const statusPriority = {
+      [SHIPMENT_STATUS.CREATED]: 10,
+      [SHIPMENT_STATUS.AWB_ASSIGNED]: 20,
+      [SHIPMENT_STATUS.PICKUP_SCHEDULED]: 30,
+      [SHIPMENT_STATUS.PICKED_UP]: 40,
+      [SHIPMENT_STATUS.SHIPPED]: 50,
+      [SHIPMENT_STATUS.IN_TRANSIT]: 60,
+      [SHIPMENT_STATUS.OUT_FOR_DELIVERY]: 70,
+      [SHIPMENT_STATUS.DELIVERED]: 80,
+      [SHIPMENT_STATUS.RTO]: 90,
+    };
+
+    const currentPriority = statusPriority[currentShipmentStatus] || 0;
+    const incomingPriority = statusPriority[shipmentStatus] || 0;
+
+    if (incomingPriority >= currentPriority) {
+      order.shipment.currentStatus = shipmentStatus;
+    }
   }
 
   /*

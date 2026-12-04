@@ -89,7 +89,7 @@ const trackShipment = async (req, res) => {
 
 const shiprocketTrackingWebhook = async (req, res) => {
   const expectedSecret = process.env.SHIPROCKET_WEBHOOK_SECRET;
-
+  console.log("Expected Shiprocket webhook secret:", expectedSecret);
   const receivedSecret = req.get("x-api-key") || "";
 
   /*
