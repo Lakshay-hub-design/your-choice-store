@@ -56,7 +56,7 @@ const assignCourier = asyncHandler(async (req, res) => {
   });
 });
 
-const schedulePickup = async (req, res) => {
+const schedulePickup = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
   const { pickupDate, retry = false } = req.body;
 
@@ -71,9 +71,9 @@ const schedulePickup = async (req, res) => {
     message: "Pickup scheduled successfully.",
     data: result,
   });
-};
+});
 
-const trackShipment = async (req, res) => {
+const trackShipment = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
 
   const result = await shippingService.trackOrderShipment({
@@ -85,27 +85,22 @@ const trackShipment = async (req, res) => {
     message: "Shipment tracking updated successfully.",
     data: result,
   });
-};
+});
 
-const shiprocketTrackingWebhook = async (req, res) => {
+const shiprocketTrackingWebhook = asyncHandler(async (req, res) => {
   const expectedSecret = process.env.SHIPROCKET_WEBHOOK_SECRET;
-  console.log("Expected Shiprocket webhook secret:", expectedSecret);
   const receivedSecret = req.get("x-api-key") || "";
 
   /*
    * Shiprocket documents x-api-key as the
    * webhook security token.
    */
-  if (expectedSecret && !safeCompareSecrets(receivedSecret, expectedSecret)) {
-    console.warn("Rejected Shiprocket webhook: invalid x-api-key.");
+  if (!expectedSecret || !safeCompareSecrets(receivedSecret, expectedSecret)) {
+    console.warn("Rejected Shiprocket webhook: authentication failed.");
 
-    /*
-     * Shiprocket expects the webhook endpoint
-     * to respond with HTTP 200.
-     */
-    return res.status(200).json({
+    return res.status(401).json({
       success: false,
-      message: "Webhook received.",
+      message: "Unauthorized webhook request.",
     });
   }
 
@@ -131,9 +126,9 @@ const shiprocketTrackingWebhook = async (req, res) => {
       message: "Webhook received.",
     });
   }
-};
+});
 
-const getTracking = async (req, res) => {
+const getTracking = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
 
   const tracking = await shippingService.getTrackingForOrder({
@@ -145,7 +140,7 @@ const getTracking = async (req, res) => {
     success: true,
     data: tracking,
   });
-};
+});
 
 export {
   getAvailableCouriers,

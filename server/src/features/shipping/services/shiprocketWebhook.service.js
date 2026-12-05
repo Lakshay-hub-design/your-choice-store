@@ -123,25 +123,62 @@ const processShipmentWebhook = async ({ payload }) => {
 
   let shipmentStatus = null;
   let isShipmentCancelled = false;
+  let isOrderCancelled = false;
 
   if (shipmentStatusId === 11) {
-    // Shiprocket shipment cancellation
+    // Shipment cancellation: customer order remains active.
     shipmentStatus = SHIPMENT_STATUS.PICKUP_CANCELLED;
     isShipmentCancelled = true;
+  } else if (shipmentStatusId === 8) {
+    // Full order cancellation.
+    isOrderCancelled = true;
   } else {
     const incomingStatus = payload.current_status || payload.shipment_status || "";
 
     shipmentStatus = mapShipmentStatus(incomingStatus);
   }
 
+  // Handle full order cancellation separately.
+  if (isOrderCancelled) {
+    if (order.orderStatus !== ORDER_STATUS.CANCELLED) {
+      order.orderStatus = ORDER_STATUS.CANCELLED;
+      order.cancelledAt = parseWebhookDate(payload.current_timestamp) || new Date();
+
+      order.statusHistory.push({
+        status: ORDER_STATUS.CANCELLED,
+        timestamp: order.cancelledAt,
+      });
+    }
+
+    order.shipment.currentStatus = SHIPMENT_STATUS.CANCELLED;
+    order.shipment.pickupScheduledAt = null;
+    order.shipment.pickupTokenNumber = "";
+
+    order.shipment.lastTrackedAt = new Date();
+
+    await order.save();
+
+    return {
+      processed: true,
+      reason: "ORDER_CANCELLED",
+      awb,
+    };
+  }
+
   if (!shipmentStatus) {
-    console.warn("Shiprocket webhook: unsupported status:", incomingStatus);
+    console.warn(
+      "Shiprocket webhook: unsupported status:",
+      payload.current_status,
+      payload.shipment_status,
+      "for AWB:",
+      awb
+    );
 
     return {
       processed: false,
       reason: "UNSUPPORTED_STATUS",
       awb,
-      status: incomingStatus,
+      status: payload.shipment_status,
     };
   }
 

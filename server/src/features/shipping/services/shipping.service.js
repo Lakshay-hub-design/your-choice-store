@@ -227,49 +227,17 @@ const createShipmentForOrder = async ({ order, user }) => {
     _id: {
       $in: productIds,
     },
-  }).select("shipping");
+  }).select("_id name shipping");
 
-  const productMap = new Map(products.map((product) => [product._id.toString(), product]));
-
-  let totalWeight = 0;
-  let maxLength = 0;
-  let maxBreadth = 0;
-  let totalHeight = 0;
-
-  for (const item of order.items) {
-    const product = productMap.get(item.product.toString());
-
-    if (!product) {
-      throw new ApiError(400, `Product information is missing for ${item.name}.`);
-    }
-
-    const weight = product.shipping?.weight;
-    const length = product.shipping?.dimensions?.length;
-    const breadth = product.shipping?.dimensions?.breadth;
-    const height = product.shipping?.dimensions?.height;
-
-    if (!weight || !length || !breadth || !height) {
-      throw new ApiError(400, `Shipping information is missing for ${item.name}.`);
-    }
-
-    totalWeight += weight * item.quantity;
-
-    maxLength = Math.max(maxLength, length);
-
-    maxBreadth = Math.max(maxBreadth, breadth);
-
-    totalHeight += height * item.quantity;
-  }
-
-  const packageDetails = {
-    weight: Number(totalWeight.toFixed(3)),
-
-    length: Number(maxLength.toFixed(2)),
-
-    breadth: Number(maxBreadth.toFixed(2)),
-
-    height: Number(totalHeight.toFixed(2)),
-  };
+  const packageDetails = calculatePackage({
+    cart: {
+      items: order.items.map((item) => ({
+        product: item.product,
+        quantity: item.quantity,
+      })),
+    },
+    products,
+  });
 
   /*
    * --------------------------------
@@ -339,10 +307,41 @@ const createShipmentForOrder = async ({ order, user }) => {
     ...packageDetails,
   });
 
+  // Extract Shiprocket response details
+  const shiprocketOrderId = response?.order_id ?? response?.response?.order_id;
+
+  const shipmentId = response?.shipment_id ?? response?.response?.shipment_id;
+
+  // Persist any IDs returned by Shiprocket immediately.
+  order.shipment.provider = "SHIPROCKET";
+
+  if (shiprocketOrderId) {
+    order.shipment.shiprocketOrderId = String(shiprocketOrderId);
+  }
+
+  if (shipmentId) {
+    order.shipment.shipmentId = String(shipmentId);
+  }
+
+  // Validate provider response after preserving returned IDs.
+  if (!shiprocketOrderId || !shipmentId) {
+    order.shipment.failureReason = "Shiprocket response did not contain all required shipment IDs.";
+
+    await order.save();
+
+    throw new ApiError(502, "Shiprocket did not return the required order or shipment ID.");
+  }
+
+  // Both IDs are available.
+  order.shipment.currentStatus = SHIPMENT_STATUS.CREATED;
+  order.shipment.failureReason = "";
+
+  await order.save();
+
   return {
     response,
-
     package: packageDetails,
+    order,
   };
 };
 
@@ -497,8 +496,6 @@ const assignCourierToOrder = async ({ orderId, courierId }) => {
     courierId: selectedCourier.courierId,
   });
 
-  console.log("SHIPROCKET ASSIGN AWB RESPONSE:", JSON.stringify(response, null, 2));
-
   /*
    * ==========================================
    * Extract AWB information
@@ -538,6 +535,13 @@ const assignCourierToOrder = async ({ orderId, courierId }) => {
 
   order.shipment.failureReason = "";
 
+  const trackingUrl =
+    awbDetails?.tracking_url || response?.response?.tracking_url || response?.tracking_url;
+
+  if (trackingUrl) {
+    order.shipment.trackingUrl = trackingUrl;
+  }
+
   await order.save();
 
   return {
@@ -572,7 +576,7 @@ const schedulePickupForOrder = async ({ orderId, pickupDate, retry = false }) =>
     throw new ApiError(400, "AWB must be assigned before scheduling pickup.");
   }
 
-  if (order.shipment.currentStatus === SHIPMENT_STATUS.PICKUP_SCHEDULED) {
+  if (order.shipment.currentStatus === SHIPMENT_STATUS.PICKUP_SCHEDULED && !retry) {
     throw new ApiError(400, "Pickup has already been scheduled for this shipment.");
   }
 
@@ -632,6 +636,47 @@ const schedulePickupForOrder = async ({ orderId, pickupDate, retry = false }) =>
   };
 };
 
+const shipmentStatusPriority = {
+  [SHIPMENT_STATUS.CREATING]: 0,
+  [SHIPMENT_STATUS.CREATED]: 10,
+  [SHIPMENT_STATUS.AWB_ASSIGNED]: 20,
+  [SHIPMENT_STATUS.PICKUP_SCHEDULED]: 30,
+  [SHIPMENT_STATUS.PICKUP_CANCELLED]: 30,
+  [SHIPMENT_STATUS.PICKED_UP]: 40,
+  [SHIPMENT_STATUS.SHIPPED]: 50,
+  [SHIPMENT_STATUS.IN_TRANSIT]: 60,
+  [SHIPMENT_STATUS.OUT_FOR_DELIVERY]: 70,
+  [SHIPMENT_STATUS.DELIVERED]: 80,
+  [SHIPMENT_STATUS.RTO]: 90,
+};
+
+const shouldUpdateShipmentStatus = (currentStatus, incomingStatus) => {
+  if (!incomingStatus) {
+    return false;
+  }
+
+  if (!currentStatus || currentStatus === SHIPMENT_STATUS.FAILED) {
+    return true;
+  }
+
+  // Never move backwards from a terminal status.
+  const terminalStatuses = [
+    SHIPMENT_STATUS.DELIVERED,
+    SHIPMENT_STATUS.RTO,
+    SHIPMENT_STATUS.CANCELLED,
+  ];
+
+  if (terminalStatuses.includes(currentStatus)) {
+    return false;
+  }
+
+  const currentPriority = shipmentStatusPriority[currentStatus] ?? 0;
+
+  const incomingPriority = shipmentStatusPriority[incomingStatus] ?? 0;
+
+  return incomingPriority >= currentPriority;
+};
+
 const trackOrderShipment = async ({ orderId }) => {
   const order = await Order.findById(orderId);
 
@@ -667,7 +712,19 @@ const trackOrderShipment = async ({ orderId }) => {
    * --------------------------------------------------------------------------
    */
 
-  order.shipment.currentStatus = shipmentStatus;
+  const canUpdateStatus = shouldUpdateShipmentStatus(order.shipment.currentStatus, shipmentStatus);
+
+  if (canUpdateStatus) {
+    order.shipment.currentStatus = shipmentStatus;
+
+    const changedAt = tracking.event?.timestamp || new Date();
+
+    await updateOrderStatusFromShipment({
+      order,
+      shipmentStatus,
+      changedAt,
+    });
+  }
 
   order.shipment.lastTrackedAt = new Date();
 
@@ -700,20 +757,6 @@ const trackOrderShipment = async ({ orderId }) => {
   if (tracking.event) {
     addTrackingEvent(order, tracking.event);
   }
-
-  /*
-   * --------------------------------------------------------------------------
-   * Sync order status
-   * --------------------------------------------------------------------------
-   */
-
-  const changedAt = tracking.event?.timestamp || new Date();
-
-  await updateOrderStatusFromShipment({
-    order,
-    shipmentStatus,
-    changedAt,
-  });
 
   await order.save();
 
@@ -810,6 +853,10 @@ const parseDate = (value) => {
 const addTrackingEvent = (order, event) => {
   if (!event) return;
 
+  if (!Array.isArray(order.shipment.trackingEvents)) {
+    order.shipment.trackingEvents = [];
+  }
+
   const exists = order.shipment.trackingEvents?.some(
     (existing) =>
       existing.status === event.status &&
@@ -825,12 +872,18 @@ const addTrackingEvent = (order, event) => {
 };
 
 const getTrackingForOrder = async ({ orderId, user }) => {
+  if (!user) {
+    throw new ApiError(401, "Authentication is required.");
+  }
+
   const query = {
     _id: orderId,
   };
 
   if (user.role === USER_ROLES.CUSTOMER) {
     query.user = user._id;
+  } else if (user.role !== USER_ROLES.ADMIN) {
+    throw new ApiError(403, "You are not authorized to view this shipment.");
   }
 
   const order = await Order.findOne(query).select("orderNumber orderStatus shipment user").lean();

@@ -565,59 +565,24 @@ const createShiprocketShipmentForOrder = async (orderId) => {
 };
 
 const processPaidOrder = async ({ orderId }) => {
-  /*
-   * ==========================================
-   * 1. Atomically claim shipment creation
-   * ==========================================
-   *
-   * Only one request should be allowed to
-   * create the Shiprocket order.
-   *
-   * This protects us when both:
-   * - frontend payment verification
-   * - Razorpay webhook
-   *
-   * reach this function at nearly the same time.
-   */
-
+  // 1. Atomically claim shipment creation.
   const order = await Order.findOneAndUpdate(
     {
       _id: orderId,
-
       paymentStatus: "PAID",
-
-      /*
-       * Shiprocket order has not already been created.
-       */
-      "shipment.shiprocketOrderId": {
-        $in: ["", null],
-      },
-
-      /*
-       * Another request isn't currently creating it.
-       */
-      "shipment.currentStatus": {
-        $ne: SHIPMENT_STATUS.CREATING,
-      },
+      "shipment.shiprocketOrderId": { $in: ["", null] },
+      "shipment.currentStatus": { $ne: SHIPMENT_STATUS.CREATING },
     },
     {
       $set: {
         "shipment.currentStatus": SHIPMENT_STATUS.CREATING,
-
         "shipment.failureReason": "",
       },
     },
-    {
-      new: true,
-    }
+    { new: true }
   );
 
-  /*
-   * ==========================================
-   * 2. Could not claim it
-   * ==========================================
-   */
-
+  // 2. Another request may already be processing or have created it.
   if (!order) {
     const existingOrder = await Order.findById(orderId);
 
@@ -627,116 +592,77 @@ const processPaidOrder = async ({ orderId }) => {
 
     return {
       processed: false,
-
       alreadyProcessingOrCreated: true,
-
       order: existingOrder,
     };
   }
 
-  /*
-   * ==========================================
-   * 3. Get customer
-   * ==========================================
-   */
-
   try {
+    // 3. Get customer.
     const user = await User.findById(order.user).select("fullName email phone");
 
     if (!user) {
       throw new ApiError(404, "Customer not found while creating shipment.");
     }
 
-    /*
-     * ==========================================
-     * 4. Create Shiprocket order
-     * ==========================================
-     */
-
+    // 4. Create Shiprocket order.
+    // createShipmentForOrder must persist Shiprocket IDs itself.
     const shipmentResult = await shippingService.createShipmentForOrder({
       order,
       user,
     });
 
-    /*
-     * ==========================================
-     * 5. Extract Shiprocket IDs
-     * ==========================================
-     */
+    // 5. Verify that the IDs were persisted.
+    // Do not save them again here.
+    const hasShiprocketIds = order.shipment.shiprocketOrderId && order.shipment.shipmentId;
 
-    const shiprocketOrderId = shipmentResult.response?.order_id;
-
-    const shipmentId = shipmentResult.response?.shipment_id;
-
-    if (!shiprocketOrderId || !shipmentId) {
-      throw new Error(
-        `Shiprocket response did not contain expected IDs: ${JSON.stringify(
-          shipmentResult.response
-        )}`
-      );
+    if (!hasShiprocketIds) {
+      throw new Error("Shiprocket order creation returned without persisted shipment IDs.");
     }
 
-    /*
-     * ==========================================
-     * 6. Save shipment information
-     * ==========================================
-     */
-
-    order.shipment.shiprocketOrderId = String(shiprocketOrderId);
-
-    order.shipment.shipmentId = String(shipmentId);
-
-    order.shipment.currentStatus = SHIPMENT_STATUS.CREATED;
-
-    order.shipment.failureReason = "";
-
-    await order.save();
-
     console.log(`Shiprocket order created for ${order.orderNumber}:`, {
-      shiprocketOrderId,
-      shipmentId,
+      shiprocketOrderId: order.shipment.shiprocketOrderId,
+      shipmentId: order.shipment.shipmentId,
     });
 
     return {
       processed: true,
-
       success: true,
-
       order,
+      shipmentResult,
     };
   } catch (error) {
-    /*
-     * ==========================================
-     * 7. Shiprocket creation failed
-     * ==========================================
-     */
-
     console.error(`Shiprocket order creation failed for ${order.orderNumber}:`, error);
 
-    order.shipment.currentStatus = SHIPMENT_STATUS.FAILED;
+    // 6. Reload from DB before marking failed.
+    // Shiprocket IDs may already have been saved before a later error.
+    const latestOrder = await Order.findById(order._id);
 
-    order.shipment.failureReason = error.message || "Unable to create Shiprocket order.";
+    if (latestOrder?.shipment?.shiprocketOrderId && latestOrder?.shipment?.shipmentId) {
+      return {
+        processed: true,
+        success: true,
+        order: latestOrder,
+        warning: error.message,
+      };
+    }
 
-    await order.save().catch((saveError) => {
-      console.error("Failed to save Shiprocket failure status:", saveError);
-    });
+    // 7. Only mark failed if no Shiprocket order IDs were persisted.
+    if (latestOrder) {
+      latestOrder.shipment.currentStatus = SHIPMENT_STATUS.FAILED;
+      latestOrder.shipment.failureReason = error.message || "Unable to create Shiprocket order.";
 
-    /*
-     * IMPORTANT:
-     *
-     * Payment is already PAID.
-     * We do NOT throw the Shiprocket failure
-     * as a payment failure.
-     */
+      await latestOrder.save().catch((saveError) => {
+        console.error("Failed to save Shiprocket failure status:", saveError);
+      });
+    }
 
+    // Payment is already PAID. Shipment failure is not payment failure.
     return {
       processed: false,
-
       success: false,
-
       shipmentFailed: true,
-
-      order,
+      order: latestOrder || order,
     };
   }
 };

@@ -260,8 +260,6 @@ const createOrder = async ({
       timeout: 15000,
     });
 
-    console.log("SHIPROCKET RAW CREATE ORDER RESPONSE:", JSON.stringify(response.data, null, 2));
-
     return response.data;
   } catch (error) {
     if (error.response?.status === 401) {
@@ -305,8 +303,6 @@ const generateAWB = async ({ shipmentId, courierId }) => {
         timeout: 15000,
       }
     );
-
-    console.log("SHIPROCKET AWB RESPONSE:", JSON.stringify(response.data, null, 2));
 
     return response.data;
   } catch (error) {
@@ -352,9 +348,6 @@ const generatePickup = async ({ shipmentId, pickupDate, retry = false }) => {
       },
       timeout: 15000,
     });
-
-    console.log("SHIPROCKET PICKUP RESPONSE:", JSON.stringify(response.data, null, 2));
-
     return response.data;
   } catch (error) {
     if (error.response?.status === 401) {
@@ -390,8 +383,6 @@ const trackShipmentByAwb = async ({ awbCode }) => {
         timeout: 15000,
       }
     );
-
-    console.log("SHIPROCKET TRACKING RESPONSE:", JSON.stringify(response.data, null, 2));
 
     return response.data;
   } catch (error) {

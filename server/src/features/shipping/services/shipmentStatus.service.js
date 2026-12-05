@@ -27,7 +27,7 @@ const updateOrderStatusFromShipment = async ({ order, shipmentStatus, changedAt 
     return;
   }
 
-  if (shipmentStatus === SHIPMENT_STATUS.PICKED_UP) {
+  if (shipmentStatus === SHIPMENT_STATUS.PICKED_UP || shipmentStatus === SHIPMENT_STATUS.SHIPPED) {
     await updateOrderStatus({
       order,
       status: ORDER_STATUS.SHIPPED,
