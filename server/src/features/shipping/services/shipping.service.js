@@ -1,6 +1,7 @@
 import ApiError from "../../../utils/ApiError.js";
 
 import shiprocketService from "./shiprocket.service.js";
+import nimbuspostRatesService from "./nimbuspost/nimbuspostRates.service.js";
 import Product from "../../../models/Product.js";
 import Order from "../../../models/Order.js";
 
@@ -438,6 +439,58 @@ const getAvailableCouriersForOrder = async ({ orderId }) => {
     couriers: courierOptions,
 
     package: packageDetails,
+  };
+};
+
+const getNimbusPostAvailableCouriersForOrder = async ({ orderId }) => {
+  const order = await Order.findById(orderId);
+
+  if (!order) {
+    throw new ApiError(404, "Order not found.");
+  }
+
+  if (order.shipment?.awbCode) {
+    throw new ApiError(400, "Courier has already been assigned to this order.");
+  }
+
+  const products = await Product.find({
+    _id: {
+      $in: order.items.map((item) => item.product),
+    },
+  }).select("_id shipping");
+
+  const packageDetails = calculatePackage({
+    cart: {
+      items: order.items.map((item) => ({
+        product: item.product,
+        quantity: item.quantity,
+      })),
+    },
+    products,
+  });
+
+  const response = await nimbuspostRatesService.getRates({
+    pickupPincode: process.env.SHIPROCKET_PICKUP_POSTCODE,
+
+    deliveryPincode: order.shippingAddress.postalCode,
+
+    paymentMode: order.paymentMethod === "COD" ? "cod" : "prepaid",
+
+    packageDetails,
+
+    orderValue: order.pricing.grandTotal,
+  });
+
+  return {
+    provider: "NIMBUSPOST",
+
+    couriers: response.couriers,
+
+    excluded: response.excluded,
+
+    package: packageDetails,
+
+    requestId: response.requestId,
   };
 };
 
@@ -924,6 +977,8 @@ const shippingService = {
   createShipmentForOrder,
 
   getAvailableCouriersForOrder,
+  getNimbusPostAvailableCouriersForOrder,
+
   assignCourierToOrder,
   schedulePickupForOrder,
   trackOrderShipment,

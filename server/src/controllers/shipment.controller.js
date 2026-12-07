@@ -35,6 +35,19 @@ const getAvailableCouriers = asyncHandler(async (req, res) => {
   });
 });
 
+const getNimbusPostAvailableCouriers = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+
+  const result = await shippingService.getNimbusPostAvailableCouriersForOrder({
+    orderId,
+  });
+
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+});
+
 const assignCourier = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
 
@@ -144,6 +157,7 @@ const getTracking = asyncHandler(async (req, res) => {
 
 export {
   getAvailableCouriers,
+  getNimbusPostAvailableCouriers,
   assignCourier,
   schedulePickup,
   trackShipment,

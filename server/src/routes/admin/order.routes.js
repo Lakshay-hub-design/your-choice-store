@@ -14,6 +14,7 @@ import {
 
 import {
   getAvailableCouriers,
+  getNimbusPostAvailableCouriers,
   assignCourier,
   schedulePickup,
   trackShipment,
@@ -37,6 +38,8 @@ router.patch("/:id/status", updateAdminOrderStatus);
 router.patch("/:id/cancel", cancelAdminOrder);
 
 router.get("/:orderId/shipping/couriers", getAvailableCouriers);
+
+router.get("/:orderId/shipping/nimbuspost/couriers", getNimbusPostAvailableCouriers);
 
 router.post("/:orderId/shipping/assign-courier", assignCourier);
 
