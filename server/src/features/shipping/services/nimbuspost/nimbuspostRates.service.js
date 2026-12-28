@@ -11,14 +11,32 @@ const validatePincode = (pincode, fieldName) => {
   return value;
 };
 
-const normalizeRates = (response) => {
-  const data = response.data;
+const paiseToRupees = (value, fieldName) => {
+  const amount = Number(value);
 
-  const available = (data.available || []).map((courier) => {
-    const result = courier.result || {};
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new ApiError(502, `Invalid ${fieldName} received from NimbusPost.`);
+  }
+
+  return amount / 100;
+};
+
+const normalizeRates = (response) => {
+  const data = response?.data;
+
+  if (!data || !Array.isArray(data.available)) {
+    throw new ApiError(502, "Invalid courier-rate response received from NimbusPost.");
+  }
+
+  const couriers = data.available.map((courier) => {
+    const result = courier.result;
+
+    if (!courier.courierId || !courier.courierName || !result) {
+      throw new ApiError(502, "Incomplete courier information received from NimbusPost.");
+    }
 
     return {
-      provider: "nimbuspost",
+      provider: "NIMBUSPOST",
 
       courierId: courier.courierId,
       courierName: courier.courierName,
@@ -29,20 +47,20 @@ const normalizeRates = (response) => {
 
       chargeableWeightGrams: result.chargeableGrams ?? null,
 
-      shippingCharge: Number(result.shippingChargesPaise || 0) / 100,
+      shippingCharge: paiseToRupees(result.shippingChargesPaise, "shipping charge"),
 
-      codCharge: Number(result.codChargesPaise || 0) / 100,
+      codCharge: paiseToRupees(result.codChargesPaise ?? 0, "COD charge"),
 
-      totalCharge: Number(result.totalPaise || 0) / 100,
+      totalCharge: paiseToRupees(result.totalPaise, "total courier charge"),
 
       currency: "INR",
     };
   });
 
-  available.sort((a, b) => a.totalCharge - b.totalCharge);
+  couriers.sort((a, b) => a.totalCharge - b.totalCharge);
 
   return {
-    provider: "nimbuspost",
+    provider: "NIMBUSPOST",
 
     pickupPincode: data.pickupPincode,
     deliveryPincode: data.deliveryPincode,
@@ -50,7 +68,7 @@ const normalizeRates = (response) => {
 
     totalChargeableGrams: data.totalChargeableGrams ?? null,
 
-    available,
+    couriers,
     excluded: data.excluded || [],
 
     requestId: response.meta?.requestId || null,
@@ -115,6 +133,17 @@ const getRates = async ({
   };
 
   const response = await nimbuspostService.checkServiceability(payload);
+
+  // console.log("NIMBUSPOST RESPONSE:", {
+  //   success: response.success,
+  //   requestId: response.meta?.requestId,
+  //   pickupPincode: response.data?.pickupPincode,
+  //   deliveryPincode: response.data?.deliveryPincode,
+  //   paymentMode: response.data?.paymentMode,
+  //   totalChargeableGrams: response.data?.totalChargeableGrams,
+  //   available: response.data?.available,
+  //   excluded: response.data?.excluded,
+  // });
 
   return normalizeRates(response);
 };

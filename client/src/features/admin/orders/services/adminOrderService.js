@@ -30,20 +30,6 @@ export const cancelAdminOrder = async (orderId, reason) => {
   return response.data?.data;
 };
 
-export const getAvailableCouriers = async (orderId) => {
-  const response = await api.get(`/admin/orders/${orderId}/shipping/couriers`);
-
-  return response.data.data;
-};
-
-export const assignCourier = async (orderId, courierId) => {
-  const response = await api.post(`/admin/orders/${orderId}/shipping/assign-courier`, {
-    courierId,
-  });
-
-  return response.data.data;
-};
-
 export const schedulePickup = async (orderId, pickupDate) => {
   const response = await api.patch(`/admin/orders/${orderId}/pickup`, {
     pickupDate: pickupDate || null,
@@ -53,7 +39,37 @@ export const schedulePickup = async (orderId, pickupDate) => {
 };
 
 export const trackShipment = async (orderId) => {
-  const response = await api.get(`/admin/orders/${orderId}/tracking`);
+  const response = await api.post(`/admin/orders/${orderId}/tracking/refresh`);
 
-  return response.data.data;
+  return response.data?.data;
+};
+
+export const updatePorterTracking = async (orderId, updates) => {
+  const response = await api.patch(`/admin/orders/${orderId}/shipping/porter/tracking`, updates);
+
+  return response.data?.data;
+};
+
+export const bookSelectedShipping = async (orderId, provider, courierId) => {
+  const response = await api.post(`/admin/orders/${orderId}/shipping/book`, {
+    provider,
+    courierId,
+  });
+
+  return response.data?.data;
+};
+
+export const getShippingOptions = async (orderId) => {
+  const response = await api.get(`/admin/orders/${orderId}/shipping/options`);
+
+  return response.data?.data;
+};
+
+export const selectShippingProvider = async (orderId, provider, courierId = null) => {
+  const response = await api.post(`/admin/orders/${orderId}/shipping/select-provider`, {
+    provider,
+    courierId,
+  });
+
+  return response.data?.data;
 };
