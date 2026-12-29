@@ -27,6 +27,22 @@ export const SHIPMENT_STATUS = {
   FAILED: "FAILED",
 };
 
+export const SHIPMENT_PROVIDER = {
+  SHIPROCKET: "SHIPROCKET",
+  NIMBUSPOST: "NIMBUSPOST",
+  PORTER: "PORTER",
+};
+
+export const PROVIDER_SELECTION_STATUS = {
+  LEGACY: "LEGACY",
+  PENDING: "PENDING",
+  SELECTED: "SELECTED",
+  BOOKING_IN_PROGRESS: "BOOKING_IN_PROGRESS",
+  BOOKED: "BOOKED",
+  PICKUP_CANCELLED: "PICKUP_CANCELLED",
+  MANUAL_BOOKING_REQUIRED: "MANUAL_BOOKING_REQUIRED",
+};
+
 const orderItemSchema = new mongoose.Schema(
   {
     product: {
@@ -280,12 +296,105 @@ const orderSchema = new mongoose.Schema(
       },
     },
 
+    refund: {
+      status: {
+        type: String,
+        enum: ["NOT_REQUIRED", "PENDING", "PROCESSING", "SUCCEEDED", "FAILED"],
+        default: "NOT_REQUIRED",
+      },
+      amount: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+      providerRefundId: {
+        type: String,
+        default: "",
+      },
+      receipt: {
+        type: String,
+        default: "",
+      },
+      idempotencyKey: {
+        type: String,
+        default: "",
+      },
+      reason: {
+        type: String,
+        default: "",
+        maxlength: 500,
+      },
+      requestedAt: {
+        type: Date,
+        default: null,
+      },
+      completedAt: {
+        type: Date,
+        default: null,
+      },
+      failureReason: {
+        type: String,
+        default: "",
+        maxlength: 500,
+      },
+    },
+
     shipment: {
+      // Selected shipping provider
       provider: {
         type: String,
-        default: "SHIPROCKET",
+        enum: Object.values(SHIPMENT_PROVIDER),
+        default: null,
       },
 
+      selectedCourierId: {
+        type: String,
+        default: null,
+      },
+
+      selectedCourierName: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+
+      // Provider selection and booking lifecycle
+      selectionStatus: {
+        type: String,
+        enum: Object.values(PROVIDER_SELECTION_STATUS),
+        default: PROVIDER_SELECTION_STATUS.LEGACY,
+      },
+
+      selectedAt: {
+        type: Date,
+        default: null,
+      },
+
+      selectedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+      },
+
+      // Shipping cost tracking
+      providerCost: {
+        type: Number,
+        default: null,
+        min: 0,
+      },
+
+      customerShippingFee: {
+        type: Number,
+        default: 0,
+        min: 0,
+      },
+
+      currency: {
+        type: String,
+        default: "INR",
+      },
+
+      // Shiprocket references
       shiprocketOrderId: {
         type: String,
         default: "",
@@ -297,6 +406,69 @@ const orderSchema = new mongoose.Schema(
         default: "",
       },
 
+      // NimbusPost references
+      nimbuspostOrderId: {
+        type: String,
+        default: "",
+        index: true,
+      },
+
+      // Historical NimbusPost bookings.
+      // Preserve old AWBs when a shipment is cancelled and rebooked.
+      bookingHistory: {
+        type: [
+          {
+            awbCode: {
+              type: String,
+              required: true,
+            },
+
+            courierName: {
+              type: String,
+              default: "",
+            },
+
+            courierId: {
+              type: String,
+              default: "",
+            },
+
+            providerCost: {
+              type: Number,
+              default: null,
+            },
+
+            status: {
+              type: String,
+              default: "CANCELLED",
+            },
+
+            bookedAt: {
+              type: Date,
+              default: null,
+            },
+
+            cancelledAt: {
+              type: Date,
+              default: Date.now,
+            },
+          },
+        ],
+        default: [],
+      },
+
+      nimbuspostShipmentId: {
+        type: String,
+        default: "",
+      },
+
+      nimbuspostAwb: {
+        type: String,
+        default: "",
+        index: true,
+      },
+
+      // Common courier and tracking information
       awbCode: {
         type: String,
         default: "",
@@ -357,6 +529,7 @@ const orderSchema = new mongoose.Schema(
 
       currentStatus: {
         type: String,
+        enum: [...Object.values(SHIPMENT_STATUS), ""],
         default: "",
       },
 
@@ -368,6 +541,45 @@ const orderSchema = new mongoose.Schema(
       pickupTokenNumber: {
         type: String,
         default: "",
+      },
+
+      // Porter manual booking information
+      porter: {
+        bookingReference: {
+          type: String,
+          default: "",
+        },
+
+        deliveryPartnerName: {
+          type: String,
+          default: "",
+        },
+
+        deliveryPartnerPhone: {
+          type: String,
+          default: "",
+        },
+
+        vehicleNumber: {
+          type: String,
+          default: "",
+        },
+
+        bookedAt: {
+          type: Date,
+          default: null,
+        },
+
+        deliveredAt: {
+          type: Date,
+          default: null,
+        },
+
+        notes: {
+          type: String,
+          default: "",
+          maxlength: 500,
+        },
       },
 
       failureReason: {

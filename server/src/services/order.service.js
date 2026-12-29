@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-import Order, { ORDER_STATUS, SHIPMENT_STATUS } from "../models/Order.js";
+import Order, { ORDER_STATUS, SHIPMENT_STATUS, SHIPMENT_PROVIDER } from "../models/Order.js";
 import Cart from "../models/Cart.js";
 import Product from "../models/Product.js";
 import Address from "../models/Address.js";
@@ -12,7 +12,11 @@ import ApiError from "../utils/ApiError.js";
 import cartPricingService from "./cartPricing.service.js";
 import ReturnRequest from "../models/ReturnRequest.js";
 
-import { createRazorpayOrder, getRazorpayPayment } from "./payment.service.js";
+import {
+  createRazorpayOrder,
+  getRazorpayPayment,
+  createRazorpayRefund,
+} from "./payment.service.js";
 
 import { verifyRazorpaySignature } from "../utils/razorpay.js";
 
@@ -23,6 +27,7 @@ import {
 import { createAdminOrderNotification } from "./notification.service.js";
 
 import shippingService from "../features/shipping/services/shipping.service.js";
+import nimbuspostService from "../features/shipping/services/nimbuspost/nimbuspost.service.js";
 /**
  * Generate a unique, customer-friendly order number.
  *
@@ -167,15 +172,9 @@ const verifyOnlinePayment = async ({
    */
 
   if (order.paymentStatus === "PAID") {
-    await processPaidOrder({
-      orderId: order._id,
-    });
-
     return {
       success: true,
-
       alreadyPaid: true,
-
       order,
     };
   }
@@ -232,7 +231,7 @@ const verifyOnlinePayment = async ({
     razorpaySignature,
   });
 
-  await createShiprocketShipmentForOrder(result.order._id);
+  // await createShiprocketShipmentForOrder(result.order._id);
 
   /*
    * ==========================================
@@ -256,6 +255,122 @@ const verifyOnlinePayment = async ({
   }
 
   return result;
+};
+
+const submitRazorpayRefund = async (orderId) => {
+  const order = await Order.findById(orderId);
+
+  if (!order) throw new ApiError(404, "Order not found.");
+
+  if (
+    order.paymentMethod !== "ONLINE" ||
+    order.paymentStatus !== "PAID" ||
+    order.orderStatus !== ORDER_STATUS.CANCELLED
+  ) {
+    return order;
+  }
+
+  if (order.refund?.status === "SUCCEEDED") {
+    return order;
+  }
+
+  if (order.refund?.status === "FAILED") {
+    throw new ApiError(409, "Previous refund failed. Reconcile its status before retrying.");
+  }
+
+  if (!order.payment?.paymentId) {
+    throw new ApiError(409, "Captured Razorpay payment ID is missing.");
+  }
+
+  const amount = Math.round(order.pricing.grandTotal * 100);
+  const receipt = order.refund?.receipt || `${order.orderNumber}-refund`;
+  const idempotencyKey = order.refund?.idempotencyKey || `refund-${order._id}`;
+
+  // Persist the stable request identity before calling Razorpay.
+  await Order.updateOne(
+    {
+      _id: order._id,
+      orderStatus: ORDER_STATUS.CANCELLED,
+      paymentStatus: "PAID",
+      "refund.status": { $nin: ["SUCCEEDED", "FAILED"] },
+    },
+    {
+      $set: {
+        "refund.status": "PROCESSING",
+        "refund.amount": amount,
+        "refund.receipt": receipt,
+        "refund.idempotencyKey": idempotencyKey,
+        "refund.reason": order.cancellationReason || "Order cancelled",
+        "refund.requestedAt": order.refund?.requestedAt || new Date(),
+        "refund.failureReason": "",
+      },
+    }
+  );
+
+  const latestOrder = await Order.findById(order._id);
+
+  if (["SUCCEEDED", "FAILED"].includes(latestOrder.refund?.status)) {
+    return latestOrder;
+  }
+
+  try {
+    const refund = await createRazorpayRefund({
+      paymentId: latestOrder.payment.paymentId,
+      amount,
+      idempotencyKey,
+      receipt,
+      notes: {
+        orderId: latestOrder._id.toString(),
+        orderNumber: latestOrder.orderNumber,
+      },
+    });
+
+    const refundStatus =
+      refund.status === "processed"
+        ? "SUCCEEDED"
+        : refund.status === "failed"
+          ? "FAILED"
+          : "PENDING";
+
+    const update = {
+      "refund.status": refundStatus,
+      "refund.providerRefundId": refund.id || "",
+      "refund.failureReason":
+        refundStatus === "FAILED" ? "Razorpay reported that the refund failed." : "",
+    };
+
+    if (refundStatus === "SUCCEEDED") {
+      update["refund.completedAt"] = new Date();
+    }
+
+    if (refundStatus === "SUCCEEDED") {
+      update.paymentStatus = "REFUNDED";
+    }
+
+    await Order.updateOne(
+      {
+        _id: latestOrder._id,
+        "refund.status": { $in: ["PROCESSING", "PENDING"] },
+        $or: [
+          { "refund.providerRefundId": refund.id },
+          { "refund.providerRefundId": "" },
+          { "refund.providerRefundId": null },
+        ],
+      },
+      { $set: update }
+    );
+
+    return Order.findById(latestOrder._id);
+  } catch (error) {
+    // A network error does not prove Razorpay rejected the request.
+    // Keep PROCESSING and retry only with the same idempotency key.
+    console.error("Refund request needs reconciliation:", {
+      orderId: latestOrder._id,
+      message: error.message,
+    });
+
+    return Order.findById(latestOrder._id);
+  }
 };
 
 const finalizeOnlinePayment = async ({
@@ -318,11 +433,13 @@ const finalizeOnlinePayment = async ({
      * 3. Validate order status.
      */
 
-    if (order.orderStatus === ORDER_STATUS.CANCELLED) {
-      throw new ApiError(400, "This order is no longer payable.");
+    const isCancelledOrder = order.orderStatus === ORDER_STATUS.CANCELLED;
+
+    if (isCancelledOrder && !["PENDING", "FAILED"].includes(order.paymentStatus)) {
+      throw new ApiError(409, "This cancelled order cannot accept payment.");
     }
 
-    if (order.paymentStatus !== "PENDING") {
+    if (!isCancelledOrder && order.paymentStatus !== "PENDING") {
       throw new ApiError(409, "This payment can no longer be processed.");
     }
 
@@ -358,6 +475,39 @@ const finalizeOnlinePayment = async ({
 
     if (razorpayPayment.status !== "captured") {
       throw new ApiError(400, "Payment has not been captured yet.");
+    }
+
+    // A payment captured after cancellation must be refunded.
+    // Do not finalize inventory or confirm the cancelled order.
+    if (order.orderStatus === ORDER_STATUS.CANCELLED) {
+      order.paymentStatus = "PAID";
+      order.payment.paymentId = razorpayPayment.id;
+
+      if (razorpaySignature) {
+        order.payment.signature = razorpaySignature;
+      }
+
+      order.payment.paidAt = new Date();
+      order.payment.failureReason = "";
+
+      order.refund.status = "PROCESSING";
+      order.refund.amount = expectedAmount;
+      order.refund.receipt = order.refund.receipt || `${order.orderNumber}-refund`;
+      order.refund.idempotencyKey = order.refund.idempotencyKey || `refund-${order._id}`;
+      order.refund.reason = order.cancellationReason || "Payment captured after cancellation";
+      order.refund.requestedAt = new Date();
+
+      await order.save({ session });
+      await session.commitTransaction();
+
+      const refundedOrder = await submitRazorpayRefund(order._id);
+
+      return {
+        success: true,
+        finalized: false,
+        lateCapture: true,
+        order: refundedOrder,
+      };
     }
 
     /*
@@ -491,179 +641,6 @@ const finalizeOnlinePayment = async ({
     throw error;
   } finally {
     await session.endSession();
-  }
-};
-
-const createShiprocketShipmentForOrder = async (orderId) => {
-  try {
-    const order = await Order.findById(orderId);
-
-    if (!order) {
-      throw new ApiError(404, "Order not found.");
-    }
-
-    // Already created — don't create another Shiprocket order.
-    if (order.shipment?.shiprocketOrderId) {
-      return order;
-    }
-
-    if (order.paymentStatus !== "PAID") {
-      throw new ApiError(400, "Shiprocket shipment can only be created for a paid order.");
-    }
-
-    const user = await User.findById(order.user).select("fullName email phone");
-
-    if (!user) {
-      throw new ApiError(404, "Customer not found while creating shipment.");
-    }
-
-    const shipmentResult = await shippingService.createShipmentForOrder({
-      order,
-      user,
-    });
-
-    const shiprocketOrderId = shipmentResult.response?.order_id;
-
-    const shipmentId = shipmentResult.response?.shipment_id;
-
-    if (!shiprocketOrderId || !shipmentId) {
-      throw new Error(
-        `Shiprocket response did not contain expected IDs: ${JSON.stringify(
-          shipmentResult.response
-        )}`
-      );
-    }
-
-    order.shipment.shiprocketOrderId = String(shiprocketOrderId);
-
-    order.shipment.shipmentId = String(shipmentId);
-
-    order.shipment.currentStatus = "CREATED";
-
-    order.shipment.failureReason = "";
-
-    await order.save();
-
-    return order;
-  } catch (error) {
-    console.error("Shiprocket shipment creation failed:", orderId, error);
-
-    // Important:
-    // Payment remains successful.
-    // Only shipment creation failed.
-    await Order.findByIdAndUpdate(orderId, {
-      $set: {
-        "shipment.currentStatus": "FAILED",
-        "shipment.failureReason": error.message || "Unable to create Shiprocket order.",
-      },
-    }).catch((saveError) => {
-      console.error("Failed to save Shiprocket failure status:", saveError);
-    });
-
-    return null;
-  }
-};
-
-const processPaidOrder = async ({ orderId }) => {
-  // 1. Atomically claim shipment creation.
-  const order = await Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      paymentStatus: "PAID",
-      "shipment.shiprocketOrderId": { $in: ["", null] },
-      "shipment.currentStatus": { $ne: SHIPMENT_STATUS.CREATING },
-    },
-    {
-      $set: {
-        "shipment.currentStatus": SHIPMENT_STATUS.CREATING,
-        "shipment.failureReason": "",
-      },
-    },
-    { new: true }
-  );
-
-  // 2. Another request may already be processing or have created it.
-  if (!order) {
-    const existingOrder = await Order.findById(orderId);
-
-    if (!existingOrder) {
-      throw new ApiError(404, "Order not found.");
-    }
-
-    return {
-      processed: false,
-      alreadyProcessingOrCreated: true,
-      order: existingOrder,
-    };
-  }
-
-  try {
-    // 3. Get customer.
-    const user = await User.findById(order.user).select("fullName email phone");
-
-    if (!user) {
-      throw new ApiError(404, "Customer not found while creating shipment.");
-    }
-
-    // 4. Create Shiprocket order.
-    // createShipmentForOrder must persist Shiprocket IDs itself.
-    const shipmentResult = await shippingService.createShipmentForOrder({
-      order,
-      user,
-    });
-
-    // 5. Verify that the IDs were persisted.
-    // Do not save them again here.
-    const hasShiprocketIds = order.shipment.shiprocketOrderId && order.shipment.shipmentId;
-
-    if (!hasShiprocketIds) {
-      throw new Error("Shiprocket order creation returned without persisted shipment IDs.");
-    }
-
-    console.log(`Shiprocket order created for ${order.orderNumber}:`, {
-      shiprocketOrderId: order.shipment.shiprocketOrderId,
-      shipmentId: order.shipment.shipmentId,
-    });
-
-    return {
-      processed: true,
-      success: true,
-      order,
-      shipmentResult,
-    };
-  } catch (error) {
-    console.error(`Shiprocket order creation failed for ${order.orderNumber}:`, error);
-
-    // 6. Reload from DB before marking failed.
-    // Shiprocket IDs may already have been saved before a later error.
-    const latestOrder = await Order.findById(order._id);
-
-    if (latestOrder?.shipment?.shiprocketOrderId && latestOrder?.shipment?.shipmentId) {
-      return {
-        processed: true,
-        success: true,
-        order: latestOrder,
-        warning: error.message,
-      };
-    }
-
-    // 7. Only mark failed if no Shiprocket order IDs were persisted.
-    if (latestOrder) {
-      latestOrder.shipment.currentStatus = SHIPMENT_STATUS.FAILED;
-      latestOrder.shipment.failureReason = error.message || "Unable to create Shiprocket order.";
-
-      await latestOrder.save().catch((saveError) => {
-        console.error("Failed to save Shiprocket failure status:", saveError);
-      });
-    }
-
-    // Payment is already PAID. Shipment failure is not payment failure.
-    return {
-      processed: false,
-      success: false,
-      shipmentFailed: true,
-      order: latestOrder || order,
-    };
   }
 };
 
@@ -821,10 +798,12 @@ const placeCODOrder = async ({ userId, addressId, productId = null, idempotencyK
      */
 
     const shippingQuote = await shippingService.getShippingQuote({
-      products,
-      cart: checkoutCart,
-      deliveryPostcode: address.postalCode,
-      paymentMethod: "COD",
+      deliveryAddress: {
+        city: address.city,
+        state: address.state,
+        postalCode: address.postalCode,
+      },
+      itemsTotal: pricing.itemsTotal,
     });
 
     const shippingFee = shippingQuote?.shippingFee || 0;
@@ -927,58 +906,58 @@ const placeCODOrder = async ({ userId, addressId, productId = null, idempotencyK
 
     await session.commitTransaction();
 
-    /*
-     * 12. Create Shiprocket shipment.
-     */
+    // /*
+    //  * 12. Create Shiprocket shipment.
+    //  */
 
-    try {
-      const user = await User.findById(userId).select("fullName email phone");
+    // try {
+    //   const user = await User.findById(userId).select("fullName email phone");
 
-      if (!user) {
-        throw new ApiError(404, "Customer not found while creating shipment.");
-      }
+    //   if (!user) {
+    //     throw new ApiError(404, "Customer not found while creating shipment.");
+    //   }
 
-      const shipmentResult = await shippingService.createShipmentForOrder({
-        order,
-        user,
-      });
+    //   const shipmentResult = await shippingService.createShipmentForOrder({
+    //     order,
+    //     user,
+    //   });
 
-      console.log(
-        "SHIPROCKET CREATE ORDER RESPONSE:",
-        JSON.stringify(shipmentResult.response, null, 2)
-      );
+    //   console.log(
+    //     "SHIPROCKET CREATE ORDER RESPONSE:",
+    //     JSON.stringify(shipmentResult.response, null, 2)
+    //   );
 
-      const shiprocketOrderId = shipmentResult.response?.order_id;
+    //   const shiprocketOrderId = shipmentResult.response?.order_id;
 
-      const shipmentId = shipmentResult.response?.shipment_id;
+    //   const shipmentId = shipmentResult.response?.shipment_id;
 
-      if (!shiprocketOrderId || !shipmentId) {
-        throw new Error(
-          `Shiprocket response did not contain expected IDs: ${JSON.stringify(
-            shipmentResult.response
-          )}`
-        );
-      }
+    //   if (!shiprocketOrderId || !shipmentId) {
+    //     throw new Error(
+    //       `Shiprocket response did not contain expected IDs: ${JSON.stringify(
+    //         shipmentResult.response
+    //       )}`
+    //     );
+    //   }
 
-      order.shipment.shiprocketOrderId = String(shiprocketOrderId);
+    //   order.shipment.shiprocketOrderId = String(shiprocketOrderId);
 
-      order.shipment.shipmentId = String(shipmentId);
+    //   order.shipment.shipmentId = String(shipmentId);
 
-      order.shipment.currentStatus = "CREATED";
-      order.shipment.failureReason = "";
+    //   order.shipment.currentStatus = "CREATED";
+    //   order.shipment.failureReason = "";
 
-      await order.save();
-    } catch (error) {
-      console.error("Shiprocket order creation failed for order:", order.orderNumber, error);
+    //   await order.save();
+    // } catch (error) {
+    //   console.error("Shiprocket order creation failed for order:", order.orderNumber, error);
 
-      order.shipment.currentStatus = "FAILED";
+    //   order.shipment.currentStatus = "FAILED";
 
-      order.shipment.failureReason = error.message || "Unable to create Shiprocket order.";
+    //   order.shipment.failureReason = error.message || "Unable to create Shiprocket order.";
 
-      await order.save().catch((saveError) => {
-        console.error("Failed to save Shiprocket failure status:", saveError);
-      });
-    }
+    //   await order.save().catch((saveError) => {
+    //     console.error("Failed to save Shiprocket failure status:", saveError);
+    //   });
+    // }
 
     /*
      * 13. Send notifications.
@@ -1181,10 +1160,12 @@ const placeOnlineOrder = async ({ userId, addressId, productId = null, idempoten
   }
 
   const shippingQuote = await shippingService.getShippingQuote({
-    products,
-    cart: checkoutCart,
-    deliveryPostcode: address.postalCode,
-    paymentMethod: "ONLINE",
+    deliveryAddress: {
+      city: address.city,
+      state: address.state,
+      postalCode: address.postalCode,
+    },
+    itemsTotal: pricing.itemsTotal,
   });
 
   const finalPricing = {
@@ -1323,10 +1304,12 @@ const placeOnlineOrder = async ({ userId, addressId, productId = null, idempoten
       });
 
     const currentShippingQuote = await shippingService.getShippingQuote({
-      products: currentProducts,
-      cart: currentCheckoutCart,
-      deliveryPostcode: address.postalCode,
-      paymentMethod: "ONLINE",
+      deliveryAddress: {
+        city: address.city,
+        state: address.state,
+        postalCode: address.postalCode,
+      },
+      itemsTotal: currentPricing.itemsTotal,
     });
 
     const currentFinalPricing = {
@@ -1697,104 +1680,204 @@ const getUserOrders = async ({ userId, page = 1, limit = 10, status }) => {
   };
 };
 
-const cancelOrder = async ({ userId, orderId, reason = "" }) => {
+const cancelOrderCore = async ({ orderId, userId = null, reason = "", isAdmin = false }) => {
   if (!mongoose.Types.ObjectId.isValid(orderId)) {
     throw new ApiError(400, "Invalid order ID");
   }
 
+  const cancellationReason = reason.trim();
+
+  if (cancellationReason.length > 500) {
+    throw new ApiError(400, "Cancellation reason cannot exceed 500 characters");
+  }
+
+  const orderFilter = { _id: orderId };
+
+  if (!isAdmin) orderFilter.user = userId;
+
+  const existingOrder = await Order.findOne(orderFilter);
+
+  if (!existingOrder) throw new ApiError(404, "Order not found");
+
+  if (existingOrder.orderStatus === ORDER_STATUS.CANCELLED) {
+    // Supports a safe retry if cancellation succeeded but refund submission
+    // was interrupted.
+    if (
+      existingOrder.paymentMethod === "ONLINE" &&
+      existingOrder.paymentStatus === "PAID" &&
+      !["SUCCEEDED", "FAILED"].includes(existingOrder.refund?.status)
+    ) {
+      return submitRazorpayRefund(existingOrder._id);
+    }
+
+    throw new ApiError(400, "Order is already cancelled");
+  }
+
+  const shipmentStatus = existingOrder.shipment?.currentStatus;
+
+  const pickedUpStatuses = [
+    SHIPMENT_STATUS.PICKED_UP,
+    SHIPMENT_STATUS.SHIPPED,
+    SHIPMENT_STATUS.IN_TRANSIT,
+    SHIPMENT_STATUS.OUT_FOR_DELIVERY,
+    SHIPMENT_STATUS.DELIVERED,
+    SHIPMENT_STATUS.RTO,
+  ];
+
+  if (
+    pickedUpStatuses.includes(shipmentStatus) ||
+    existingOrder.orderStatus === ORDER_STATUS.DELIVERED
+  ) {
+    throw new ApiError(
+      400,
+      "This order cannot be cancelled because the courier has already picked it up."
+    );
+  }
+
+  const cancellableStatuses = [
+    ORDER_STATUS.PLACED,
+    ORDER_STATUS.CONFIRMED,
+    ORDER_STATUS.PROCESSING,
+    ORDER_STATUS.SHIPPED,
+  ];
+
+  if (!cancellableStatuses.includes(existingOrder.orderStatus)) {
+    throw new ApiError(
+      400,
+      `Order cannot be cancelled when status is ${existingOrder.orderStatus}`
+    );
+  }
+
+  // Cancel NimbusPost shipment before changing local order state.
+  const shipment = existingOrder.shipment;
+
+  if (shipment?.provider === SHIPMENT_PROVIDER.NIMBUSPOST && shipment?.nimbuspostOrderId) {
+    await nimbuspostService.cancelOrder({
+      orderId: shipment.nimbuspostOrderId,
+      reason: cancellationReason || "Order cancellation requested",
+    });
+  }
+
   const session = await mongoose.startSession();
+  let cancelledOrderId;
 
   try {
     session.startTransaction();
 
-    /*
-     * Find only an order belonging
-     * to the authenticated customer.
-     */
-    const order = await Order.findOne({
-      _id: orderId,
-      user: userId,
-    }).session(session);
-
-    if (!order) {
-      throw new ApiError(404, "Order not found");
-    }
-
-    /*
-     * Customers may cancel only before
-     * order processing has started.
-     */
-    const cancellableStatuses = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
-
-    if (!cancellableStatuses.includes(order.orderStatus)) {
-      throw new ApiError(400, `Order cannot be cancelled when status is ${order.orderStatus}`);
-    }
-
-    /*
-     * Restore inventory.
-     *
-     * placeCODOrder decreases stock and
-     * increases sold, so cancellation
-     * must reverse both operations.
-     */
-    const stockUpdates = order.items.map((item) => ({
-      updateOne: {
-        filter: {
-          _id: item.product,
+    // Atomic claim prevents two concurrent cancellation requests from
+    // restoring inventory twice.
+    const order = await Order.findOneAndUpdate(
+      {
+        ...orderFilter,
+        orderStatus: { $ne: ORDER_STATUS.CANCELLED },
+      },
+      {
+        $set: {
+          orderStatus: ORDER_STATUS.CANCELLED,
+          cancellationReason,
+          cancelledAt: new Date(),
         },
-
-        update: {
-          $inc: {
-            stock: item.quantity,
-            sold: -item.quantity,
+        $push: {
+          statusHistory: {
+            status: ORDER_STATUS.CANCELLED,
+            timestamp: new Date(),
           },
         },
       },
-    }));
+      { new: true, session }
+    );
 
-    if (stockUpdates.length > 0) {
-      await Product.bulkWrite(stockUpdates, {
-        session,
-      });
+    if (!order) {
+      throw new ApiError(409, "Order was already cancelled. Refresh and try again.");
     }
 
-    /*
-     * Update order status.
-     */
-    const cancelledAt = new Date();
+    for (const item of order.items) {
+      let filter;
+      let increment;
 
-    order.orderStatus = ORDER_STATUS.CANCELLED;
+      if (order.paymentMethod === "ONLINE" && order.paymentStatus === "PENDING") {
+        // Online unpaid order: release reserved inventory.
+        filter = {
+          _id: item.product,
+          reservedStock: { $gte: item.quantity },
+        };
 
-    order.cancelledAt = cancelledAt;
+        increment = {
+          stock: item.quantity,
+          reservedStock: -item.quantity,
+        };
+      } else {
+        // COD orders have already incremented sold at placement.
+        // Paid online orders have incremented sold after payment.
+        filter = {
+          _id: item.product,
+          sold: { $gte: item.quantity },
+        };
 
-    order.cancellationReason = reason.trim();
+        increment = {
+          stock: item.quantity,
+          sold: -item.quantity,
+        };
+      }
 
-    /*
-     * Add cancellation to timeline.
-     */
-    order.statusHistory.push({
-      status: ORDER_STATUS.CANCELLED,
-      timestamp: cancelledAt,
-    });
+      const result = await Product.updateOne(filter, { $inc: increment }, { session });
 
-    await order.save({
-      session,
-    });
+      if (result.modifiedCount !== 1) {
+        throw new ApiError(409, `Unable to restore inventory for product ${item.product}.`);
+      }
+    }
 
-    /*
-     * Commit inventory restoration
-     * and order cancellation together.
-     */
+    // Only captured online payments require a refund.
+    if (order.paymentMethod === "ONLINE" && order.paymentStatus === "PAID") {
+      order.refund.status = "PROCESSING";
+      order.refund.amount = Math.round(order.pricing.grandTotal * 100);
+      order.refund.receipt = order.refund.receipt || `${order.orderNumber}-refund`;
+      order.refund.idempotencyKey = order.refund.idempotencyKey || `refund-${order._id}`;
+      order.refund.reason = cancellationReason || "Order cancelled";
+      order.refund.requestedAt = new Date();
+      order.refund.failureReason = "";
+    }
+
+    await order.save({ session });
+
+    cancelledOrderId = order._id;
+
     await session.commitTransaction();
-
-    return order;
   } catch (error) {
-    await session.abortTransaction();
-
+    if (session.inTransaction()) await session.abortTransaction();
     throw error;
   } finally {
     await session.endSession();
   }
+
+  let updatedOrder = await Order.findById(cancelledOrderId);
+
+  if (updatedOrder.paymentMethod === "ONLINE" && updatedOrder.paymentStatus === "PAID") {
+    updatedOrder = await submitRazorpayRefund(updatedOrder._id);
+  }
+
+  return updatedOrder;
+};
+
+const cancelOrder = async ({ userId, orderId, reason = "" }) => {
+  return cancelOrderCore({
+    userId,
+    orderId,
+    reason,
+    isAdmin: false,
+  });
+};
+
+const cancelAdminOrder = async ({ orderId, reason = "" }) => {
+  if (!reason.trim()) {
+    throw new ApiError(400, "Cancellation reason is required");
+  }
+
+  return cancelOrderCore({
+    orderId,
+    reason,
+    isAdmin: true,
+  });
 };
 
 const getAdminOrders = async (query = {}) => {
@@ -2018,147 +2101,11 @@ const updateOrderStatus = async ({ order, status, changedAt = new Date() }) => {
 
 export { updateOrderStatus };
 
-const cancelAdminOrder = async ({ orderId, reason = "" }) => {
-  if (!mongoose.Types.ObjectId.isValid(orderId)) {
-    throw new ApiError(400, "Invalid order ID");
-  }
-
-  const cancellationReason = reason.trim();
-
-  if (!cancellationReason) {
-    throw new ApiError(400, "Cancellation reason is required");
-  }
-
-  if (cancellationReason.length > 500) {
-    throw new ApiError(400, "Cancellation reason cannot exceed 500 characters");
-  }
-
-  const session = await mongoose.startSession();
-
-  try {
-    session.startTransaction();
-
-    const order = await Order.findById(orderId).session(session);
-
-    if (!order) {
-      throw new ApiError(404, "Order not found");
-    }
-
-    /*
-     * Only these statuses can be cancelled
-     * by the admin.
-     */
-    const cancellableStatuses = [
-      ORDER_STATUS.PLACED,
-      ORDER_STATUS.CONFIRMED,
-      ORDER_STATUS.PROCESSING,
-    ];
-
-    if (!cancellableStatuses.includes(order.orderStatus)) {
-      throw new ApiError(400, `Order cannot be cancelled when status is ${order.orderStatus}`);
-    }
-
-    /*
-     * Don't cancel paid online orders
-     * until refund handling is implemented.
-     */
-    if (order.paymentMethod === "ONLINE" && order.paymentStatus === "PAID") {
-      throw new ApiError(400, "Paid online orders require a refund before cancellation");
-    }
-
-    /*
-     * Restore inventory and reverse
-     * sold count.
-     */
-    const stockUpdates = order.items.map((item) => ({
-      updateOne: {
-        filter: {
-          _id: item.product,
-        },
-
-        update: {
-          $inc: {
-            stock: item.quantity,
-            sold: -item.quantity,
-          },
-        },
-      },
-    }));
-
-    if (stockUpdates.length > 0) {
-      await Product.bulkWrite(stockUpdates, {
-        session,
-      });
-    }
-
-    /*
-     * Update order.
-     */
-    const cancelledAt = new Date();
-
-    order.orderStatus = ORDER_STATUS.CANCELLED;
-
-    order.cancellationReason = cancellationReason;
-
-    order.cancelledAt = cancelledAt;
-
-    order.statusHistory.push({
-      status: ORDER_STATUS.CANCELLED,
-
-      timestamp: cancelledAt,
-    });
-
-    await order.save({
-      session,
-    });
-
-    /*
-     * Save ID before finishing transaction.
-     */
-    const cancelledOrderId = order._id;
-
-    /*
-     * Commit database changes.
-     */
-    await session.commitTransaction();
-
-    /*
-     * IMPORTANT:
-     *
-     * Don't populate `order` here because
-     * it is attached to the transaction
-     * session.
-     *
-     * Fetch a fresh document without
-     * the transaction session instead.
-     */
-    const updatedOrder = await Order.findById(cancelledOrderId).populate(
-      "user",
-      "displayName username email phone"
-    );
-
-    return updatedOrder;
-  } catch (error) {
-    /*
-     * Only abort if the transaction
-     * is still active.
-     */
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-
-    throw error;
-  } finally {
-    await session.endSession();
-  }
-};
-
 const orderService = {
   placeCODOrder,
   placeOnlineOrder,
   verifyOnlinePayment,
   finalizeOnlinePayment,
-  processPaidOrder,
   getOrderById,
   getUserOrders,
   cancelOrder,

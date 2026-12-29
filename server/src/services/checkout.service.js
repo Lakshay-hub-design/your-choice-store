@@ -109,10 +109,12 @@ const getCheckoutSummary = async ({
 
   if (shippingAddress) {
     shippingQuote = await shippingService.getShippingQuote({
-      products,
-      cart: checkoutCart,
-      deliveryPostcode: shippingAddress.postalCode,
-      paymentMethod,
+      deliveryAddress: {
+        city: shippingAddress.city,
+        state: shippingAddress.state,
+        postalCode: shippingAddress.postalCode,
+      },
+      itemsTotal: pricing.itemsTotal,
     });
   }
 

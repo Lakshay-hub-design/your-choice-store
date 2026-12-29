@@ -13,20 +13,22 @@ import {
 } from "../../controllers/order.controller.js";
 
 import {
-  getAvailableCouriers,
   getNimbusPostAvailableCouriers,
-  assignCourier,
-  schedulePickup,
   trackShipment,
-  shiprocketTrackingWebhook,
   getTracking,
+  getShippingOptions,
+  selectShippingProvider,
+  bookNimbusPostShipment,
+  bookSelectedShipping,
+  updatePorterTracking,
 } from "../../controllers/shipment.controller.js";
 
 const router = express.Router();
 
-router.post("/webhooks/shiprocket/tracking", shiprocketTrackingWebhook);
+// Customer tracking
 router.get("/:orderId/tracking", authenticate, getTracking);
 
+// Admin-only routes
 router.use(authenticate, authorize(USER_ROLES.ADMIN));
 
 router.get("/", getAdminOrders);
@@ -37,14 +39,22 @@ router.patch("/:id/status", updateAdminOrderStatus);
 
 router.patch("/:id/cancel", cancelAdminOrder);
 
-router.get("/:orderId/shipping/couriers", getAvailableCouriers);
-
+// Shipping options and provider selection
 router.get("/:orderId/shipping/nimbuspost/couriers", getNimbusPostAvailableCouriers);
 
-router.post("/:orderId/shipping/assign-courier", assignCourier);
+router.get("/:orderId/shipping/options", getShippingOptions);
 
-router.patch("/:orderId/pickup", schedulePickup);
+router.post("/:orderId/shipping/select-provider", selectShippingProvider);
 
-router.get("/:orderId/tracking", trackShipment);
+// Shipment booking
+router.post("/:orderId/shipping/book", bookSelectedShipping);
+
+router.post("/:orderId/shipping/nimbuspost/book", bookNimbusPostShipment);
+
+// Admin tracking refresh
+router.post("/:orderId/tracking/refresh", trackShipment);
+
+// Porter manual tracking update
+router.patch("/:orderId/shipping/porter/tracking", updatePorterTracking);
 
 export default router;

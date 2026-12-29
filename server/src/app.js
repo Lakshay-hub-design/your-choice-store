@@ -97,9 +97,8 @@ app.use(
 | Webhooks
 |--------------------------------------------------------------------------
 |
-| IMPORTANT:
 | Webhook routes must be registered before express.json()
-| because Razorpay signature verification requires the raw body.
+| so providers can verify signatures using the original request body.
 |
 */
 
