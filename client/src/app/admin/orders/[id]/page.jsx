@@ -113,7 +113,7 @@ export default function AdminOrderDetailsPage({ params }) {
 
           <PaymentCard order={order} />
 
-          <ShipmentCard order={order} onUpdated={setOrder} />
+          <ShipmentCard order={order} onUpdated={refreshOrder} />
 
           {order.orderStatus === "CANCELLED" && <CancellationCard order={order} />}
         </div>
