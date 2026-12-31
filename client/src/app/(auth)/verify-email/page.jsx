@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { AlertCircle, ArrowLeft, CheckCircle2, LoaderCircle, Mail, RefreshCw } from "lucide-react";
@@ -34,7 +34,7 @@ function EmailIcon() {
   );
 }
 
-export default function VerifyEmailPage() {
+function VerifyEmailContent() {
   const searchParams = useSearchParams();
 
   const token = searchParams.get("token");
@@ -390,5 +390,13 @@ export default function VerifyEmailPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+export default function VerifyEmailPage() {
+  return (
+    <Suspense fallback={null}>
+      <VerifyEmailContent />
+    </Suspense>
   );
 }

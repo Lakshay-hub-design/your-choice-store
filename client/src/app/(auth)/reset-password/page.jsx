@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -20,7 +20,7 @@ const poppins = Poppins({
   weight: ["400", "500", "600", "700"],
 });
 
-export default function ResetPasswordPage() {
+function ResetPasswordContent() {
   const searchParams = useSearchParams();
 
   const token = searchParams.get("token");
@@ -363,5 +363,13 @@ function PasswordField({ placeholder, showPassword, setShowPassword, error, ...p
 
       {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
     </div>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense fallback={null}>
+      <ResetPasswordContent />
+    </Suspense>
   );
 }

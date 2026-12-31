@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -19,7 +19,7 @@ const poppins = Poppins({
   weight: ["400", "500", "600", "700"],
 });
 
-export default function ForgotPasswordPage() {
+function ForgotPasswordContent() {
   const [emailSent, setEmailSent] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState("");
 
@@ -338,5 +338,13 @@ export default function ForgotPasswordPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+export default function ForgotPasswordPage() {
+  return (
+    <Suspense fallback={null}>
+      <ForgotPasswordContent />
+    </Suspense>
   );
 }

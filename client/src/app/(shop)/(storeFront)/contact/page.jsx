@@ -51,8 +51,8 @@ export default function ContactPage() {
             icon={<Mail size={21} />}
             title="Email Us"
             description="Send us your questions anytime."
-            value="your-email@example.com"
-            href="mailto:your-email@example.com"
+            value="theyourchoicegifts@gmail.com"
+            href="mailto:theyourchoicegifts@gmail.com"
           />
 
           <ContactCard

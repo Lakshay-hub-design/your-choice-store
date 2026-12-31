@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
 import {
   Eye,
@@ -36,7 +36,7 @@ const poppins = Poppins({
   weight: ["400", "500", "600", "700"],
 });
 
-export default function RegisterPage() {
+function RegisterContent() {
   const [registerWith, setRegisterWith] = useState("email");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -676,5 +676,13 @@ function PasswordField({ placeholder, showPassword, setShowPassword, error, ...p
 
       {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={null}>
+      <RegisterContent />
+    </Suspense>
   );
 }

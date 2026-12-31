@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ChevronDown, Heart, Menu, Search, ShoppingCart, UserRound, X } from "lucide-react";
@@ -15,11 +15,7 @@ import { getCategories } from "@/features/categories/services/categoryService";
 
 import { getLoginUrl } from "@/lib/authRedirect";
 
-export default function Navbar({
-  showSearch = true,
-  showCategoryDropdown = true,
-  showActions = true,
-}) {
+function NavbarContent({ showSearch = true, showCategoryDropdown = true, showActions = true }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -585,5 +581,13 @@ function MobileMenu({ open, onClose, categories }) {
         </nav>
       </div>
     </div>
+  );
+}
+
+export default function Navbar(props) {
+  return (
+    <Suspense fallback={null}>
+      <NavbarContent {...props} />
+    </Suspense>
   );
 }

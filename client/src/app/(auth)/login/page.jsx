@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Eye, EyeOff, LockKeyhole, Mail, Phone } from "lucide-react";
@@ -26,7 +26,7 @@ const poppins = Poppins({
   weight: ["400", "500", "600", "700"],
 });
 
-export default function LoginPage() {
+function LoginContent() {
   const [loginWith, setLoginWith] = useState("email");
   const [showPassword, setShowPassword] = useState(false);
 
@@ -293,6 +293,14 @@ export default function LoginPage() {
         </section>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginContent />
+    </Suspense>
   );
 }
 

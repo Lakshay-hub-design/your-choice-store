@@ -10,6 +10,8 @@ import { getCategories } from "@/features/categories/services/categoryService";
 
 import RecentlyViewedProducts from "@/features/products/components/RecentlyViewedProducts";
 
+export const dynamic = "force-dynamic";
+
 export default async function HomePage() {
   let bestSellers = [];
   let featuredProducts = [];
