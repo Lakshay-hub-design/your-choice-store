@@ -5,6 +5,8 @@ import { generateRandomToken, hashToken } from "../utils/crypto.js";
 import emailService from "./email.service.js";
 import logger from "../utils/logger.js";
 import { uploadImage, deleteImages } from "../services/image.service.js";
+import RegistrationOTP from "../models/RegistrationOTP.js";
+import diotpService from "./diotp.service.js";
 
 const findUserByEmail = async (email) => {
   return await User.findOne({
@@ -403,6 +405,210 @@ const updateProfile = async (userId, profileData, file) => {
   return user;
 };
 
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const OTP_DEFAULT_EXPIRY_MS = 5 * 60 * 1000;
+
+const sendMobileRegistrationOTP = async ({ fullName, phone, email = "" }) => {
+  const normalizedPhone = phone.trim();
+  const normalizedEmail = email.trim().toLowerCase();
+
+  // Check whether this mobile number is already registered.
+  const existingPhone = await User.findOne({
+    phone: normalizedPhone,
+  });
+
+  if (existingPhone) {
+    throw new ApiError(409, "Mobile number already registered.");
+  }
+
+  // Check optional email uniqueness.
+  if (normalizedEmail) {
+    const existingEmail = await User.findOne({
+      email: normalizedEmail,
+    });
+
+    if (existingEmail) {
+      throw new ApiError(409, "Email already registered.");
+    }
+  }
+
+  // Apply our own resend cooldown.
+  const existingOTP = await RegistrationOTP.findOne({
+    phone: normalizedPhone,
+  });
+
+  if (existingOTP && Date.now() - existingOTP.lastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+    const remaining = Math.ceil(
+      (OTP_RESEND_COOLDOWN_MS - (Date.now() - existingOTP.lastSentAt.getTime())) / 1000
+    );
+
+    throw new ApiError(429, `Please wait ${remaining} seconds before requesting another OTP.`);
+  }
+
+  let diotpResponse;
+
+  try {
+    // DiOTP generates and sends the OTP.
+    diotpResponse = await diotpService.sendOTP(normalizedPhone);
+  } catch (error) {
+    logger.error("DiOTP send OTP failed:", error);
+
+    throw new ApiError(502, "Unable to send OTP. Please try again later.");
+  }
+
+  const requestId = diotpResponse?.request_id;
+
+  if (!requestId) {
+    logger.error("DiOTP did not return a request_id.");
+
+    throw new ApiError(502, "OTP service returned an invalid response. Please try again.");
+  }
+
+  // Store pending registration details and DiOTP request ID.
+  // Never store or generate the OTP ourselves.
+  const providerExpiry = diotpResponse.expires_at
+    ? new Date(diotpResponse.expires_at)
+    : new Date(Date.now() + OTP_DEFAULT_EXPIRY_MS);
+
+  const expiresAt =
+    !Number.isNaN(providerExpiry.getTime()) && providerExpiry.getTime() > Date.now()
+      ? providerExpiry
+      : new Date(Date.now() + OTP_DEFAULT_EXPIRY_MS);
+
+  try {
+    await RegistrationOTP.findOneAndUpdate(
+      { phone: normalizedPhone },
+      {
+        $set: {
+          fullName: fullName.trim(),
+          email: normalizedEmail,
+          providerRequestId: requestId,
+          expiresAt,
+          lastSentAt: new Date(),
+        },
+      },
+      {
+        upsert: true,
+        new: true,
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      }
+    );
+  } catch (error) {
+    logger.error("Failed to save pending registration:", error);
+
+    throw new ApiError(
+      500,
+      "OTP was sent, but registration could not be prepared. Please try again."
+    );
+  }
+
+  return {
+    message: "OTP sent successfully to your mobile number.",
+  };
+};
+
+const verifyMobileRegistrationOTP = async ({ phone, otp, password }) => {
+  const normalizedPhone = phone.trim();
+
+  const otpRecord = await RegistrationOTP.findOne({
+    phone: normalizedPhone,
+    expiresAt: { $gt: new Date() },
+  }).select("+providerRequestId");
+
+  if (!otpRecord) {
+    throw new ApiError(400, "OTP request is invalid or expired. Please request a new OTP.");
+  }
+
+  if (!otpRecord.providerRequestId) {
+    throw new ApiError(400, "OTP request is invalid. Please request a new OTP.");
+  }
+
+  // Check uniqueness again before verification/account creation.
+  const existingPhone = await User.findOne({
+    phone: normalizedPhone,
+  });
+
+  if (existingPhone) {
+    await RegistrationOTP.deleteOne({ _id: otpRecord._id });
+
+    throw new ApiError(409, "Mobile number already registered.");
+  }
+
+  if (otpRecord.email) {
+    const existingEmail = await User.findOne({
+      email: otpRecord.email,
+    });
+
+    if (existingEmail) {
+      await RegistrationOTP.deleteOne({ _id: otpRecord._id });
+
+      throw new ApiError(409, "Email already registered.");
+    }
+  }
+
+  // DiOTP verifies the code and enforces its attempt limits.
+  try {
+    await diotpService.verifyOTP(otpRecord.providerRequestId, otp);
+  } catch (error) {
+    logger.error("DiOTP verification failed:", {
+      code: error.providerCode,
+      status: error.statusCode,
+    });
+
+    if (
+      error.providerCode === "invalid_code" ||
+      error.providerCode === "expired" ||
+      error.providerCode === "too_many_attempts"
+    ) {
+      throw new ApiError(
+        400,
+        "Incorrect or expired OTP. Please check the code or request a new one."
+      );
+    }
+
+    throw new ApiError(502, "Unable to verify OTP right now. Please try again.");
+  }
+
+  // OTP is verified. Create the customer account.
+  try {
+    const user = await User.create({
+      fullName: otpRecord.fullName,
+      phone: normalizedPhone,
+      ...(otpRecord.email ? { email: otpRecord.email } : {}),
+      password,
+      isVerified: true,
+    });
+
+    const refreshToken = generateRefreshToken(user);
+    const accessToken = generateAccessToken(user);
+
+    user.refreshToken = refreshToken;
+    user.lastLogin = new Date();
+
+    await user.save();
+
+    // Remove pending registration after successful account creation.
+    await RegistrationOTP.deleteOne({
+      _id: otpRecord._id,
+    });
+
+    return {
+      user,
+      accessToken,
+      refreshToken,
+    };
+  } catch (error) {
+    if (error.code === 11000) {
+      throw new ApiError(409, "Mobile number or email is already registered.");
+    }
+
+    logger.error("Failed to create customer after OTP verification:", error);
+
+    throw error;
+  }
+};
+
 const authService = {
   registerCustomer,
   verifyEmail,
@@ -415,6 +621,8 @@ const authService = {
   forgotPassword,
   resetPassword,
   changePassword,
+  sendMobileRegistrationOTP,
+  verifyMobileRegistrationOTP,
 };
 
 export default authService;

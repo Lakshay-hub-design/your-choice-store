@@ -119,6 +119,7 @@ export default function OrderDetailsPage({ params }) {
 
       <div className="mt-6">
         <OrderTimeline order={order} />
+        <CustomerTrackingLink shipment={order.shipment} />
       </div>
 
       <div className="mt-6 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_330px]">
@@ -132,6 +133,8 @@ export default function OrderDetailsPage({ params }) {
 
         <div className="space-y-5 xl:sticky xl:top-6">
           <PaymentDetails order={order} />
+
+          <RefundStatus refund={order.refund} />
 
           <OrderPriceSummary pricing={order.pricing} />
         </div>
@@ -182,28 +185,62 @@ function OrderHeader({ order, onCancel }) {
           </p>
         </div>
 
-        <CancelOrderButton status={order.orderStatus} onCancel={onCancel} />
+        <CancelOrderButton order={order} onCancel={onCancel} />
       </div>
     </div>
   );
 }
 
-function CancelOrderButton({ status, onCancel }) {
-  const cancellableStatuses = ["PLACED", "CONFIRMED"];
+function CancelOrderButton({ order, onCancel }) {
+  const shipmentStatus = order.shipment?.currentStatus;
 
-  if (!cancellableStatuses.includes(status)) {
+  const pickedUpStatuses = [
+    "PICKED_UP",
+    "SHIPPED",
+    "IN_TRANSIT",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+    "RTO",
+  ];
+
+  const isPickedUp = pickedUpStatuses.includes(shipmentStatus);
+
+  const canCancel =
+    ["PLACED", "CONFIRMED", "PROCESSING", "SHIPPED"].includes(order.orderStatus) && !isPickedUp;
+
+  if (order.orderStatus === "CANCELLED") {
     return null;
   }
 
+  if (isPickedUp) {
+    return (
+      <div className="max-w-[260px] rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
+        <div className="flex items-start gap-2">
+          <AlertCircle size={15} className="mt-0.5 shrink-0 text-amber-600" />
+
+          <p className="text-xs leading-5 text-amber-800">
+            Your order has been picked up by the courier and can no longer be cancelled.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!canCancel) return null;
+
   return (
-    <button
-      type="button"
-      onClick={onCancel}
-      className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-red-500 transition hover:text-red-600"
-    >
-      <XCircle size={14} />
-      Cancel Order
-    </button>
+    <div className="flex flex-col gap-1.5 sm:items-end">
+      <button
+        type="button"
+        onClick={onCancel}
+        className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-red-500 transition hover:text-red-600"
+      >
+        <XCircle size={14} />
+        Cancel Order
+      </button>
+
+      <p className="text-[10px] text-[#9CA3AF]">You can cancel your order until courier pickup.</p>
+    </div>
   );
 }
 
@@ -272,6 +309,50 @@ function OrderTimeline({ order }) {
       <TimelineHistory history={history} />
     </section>
   );
+}
+
+function CustomerTrackingLink({ shipment }) {
+  if (
+    !shipment ||
+    shipment.provider !== "NIMBUSPOST" ||
+    !shipment.trackingUrl ||
+    !(shipment.nimbuspostAwb || shipment.awbCode)
+  ) {
+    return null;
+  }
+
+  return (
+    <section className="mt-5 rounded-2xl border border-[#EDE9E6] bg-white p-5 sm:p-6">
+      <div className="flex items-center gap-2">
+        <Truck size={18} className="text-[#FF5A5F]" />
+        <h2 className="font-bold text-[#242424]">Track Your Shipment</h2>
+      </div>
+
+      <p className="mt-2 text-sm text-[#6B7280]">
+        Your order is on its way. Track the latest delivery progress using the courier tracking
+        page.
+      </p>
+
+      <a
+        href={shipment.trackingUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#FF5A5F] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#f1494e]"
+      >
+        <Truck size={16} />
+        Track My Shipment
+      </a>
+    </section>
+  );
+}
+
+function formatStatus(status = "") {
+  if (!status) return "—";
+
+  return status
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 function TimelineHistory({ history }) {
@@ -513,7 +594,7 @@ function DeliveryAddress({ address }) {
 }
 
 function PaymentDetails({ order }) {
-  const isPaid = order.paymentStatus === "PAID";
+  const isPaid = ["PAID", "REFUNDED"].includes(order.paymentStatus);
 
   return (
     <section className="rounded-2xl border border-[#EDE9E6] bg-white p-5">
@@ -537,9 +618,102 @@ function PaymentDetails({ order }) {
               isPaid ? "bg-green-50 text-green-700" : "bg-yellow-50 text-yellow-700"
             }`}
           >
-            {order.paymentStatus}
+            {order.paymentStatus === "REFUNDED" ? "REFUNDED" : order.paymentStatus}
           </span>
         </div>
+      </div>
+    </section>
+  );
+}
+
+function RefundStatus({ refund }) {
+  if (!refund || refund.status === "NOT_REQUIRED") {
+    return null;
+  }
+
+  const statusConfig = {
+    PENDING: {
+      title: "Refund requested",
+      message: "Your refund request has been received. We will update you when it is processed.",
+      className: "bg-amber-50 text-amber-700",
+      icon: Clock3,
+    },
+
+    PROCESSING: {
+      title: "Refund is processing",
+      message: "Your refund is being processed by our payment provider. Please check again later.",
+      className: "bg-amber-50 text-amber-700",
+      icon: Clock3,
+    },
+
+    SUCCEEDED: {
+      title: "Refund processed successfully",
+      message:
+        "Your refund has been successfully processed. It may take 5–7 working days to appear in your original payment account, depending on your bank or payment provider.",
+      className: "bg-green-50 text-green-700",
+      icon: CheckCircle2,
+    },
+
+    FAILED: {
+      title: "Refund unsuccessful",
+      message: "We couldn't complete your refund. Please contact our support team for assistance.",
+      className: "bg-red-50 text-red-700",
+      icon: AlertCircle,
+    },
+  };
+
+  const config = statusConfig[refund.status];
+
+  if (!config) return null;
+
+  const StatusIcon = config.icon;
+  const amount = (refund.amount || 0) / 100;
+
+  return (
+    <section className="rounded-2xl border border-[#EDE9E6] bg-white p-5">
+      <div className="flex items-center gap-2">
+        <Banknote size={18} className="text-green-600" />
+
+        <h2 className="font-bold text-[#242424]">Refund Information</h2>
+      </div>
+
+      <div className="mt-5 space-y-4">
+        <div>
+          <p className="text-xs text-[#6B7280]">Refund Amount</p>
+
+          <p className="mt-1 text-2xl font-extrabold text-[#242424]">
+            ₹
+            {amount.toLocaleString("en-IN", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+          </p>
+        </div>
+
+        <div className="border-t border-[#EDE9E6] pt-4">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${config.className}`}
+          >
+            <StatusIcon size={14} />
+            {refund.status === "SUCCEEDED"
+              ? "Refund Processed"
+              : refund.status === "FAILED"
+                ? "Refund Failed"
+                : refund.status === "PENDING"
+                  ? "Refund Pending"
+                  : "Processing"}
+          </span>
+
+          <h3 className="mt-3 text-sm font-bold text-[#242424]">{config.title}</h3>
+
+          <p className="mt-2 text-xs leading-5 text-[#6B7280]">{config.message}</p>
+        </div>
+
+        {refund.completedAt && (
+          <div className="border-t border-[#EDE9E6] pt-3">
+            <InfoRow label="Processed on" value={formatDateTime(refund.completedAt)} />
+          </div>
+        )}
       </div>
     </section>
   );

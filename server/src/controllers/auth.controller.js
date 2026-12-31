@@ -24,6 +24,27 @@ const resendVerificationEmail = asyncHandler(async (req, res) => {
   return res.status(200).json(new ApiResponse(200, result.message, null));
 });
 
+const sendMobileRegistrationOTP = asyncHandler(async (req, res) => {
+  const result = await authService.sendMobileRegistrationOTP(req.body);
+
+  return res.status(200).json(new ApiResponse(200, result.message, null));
+});
+
+const verifyMobileRegistrationOTP = asyncHandler(async (req, res) => {
+  const { user, refreshToken, accessToken } = await authService.verifyMobileRegistrationOTP(
+    req.body
+  );
+
+  res.cookie("refreshToken", refreshToken, refreshTokenCookieOptions);
+
+  return res.status(201).json(
+    new ApiResponse(201, "Account created successfully", {
+      user,
+      accessToken,
+    })
+  );
+});
+
 const login = asyncHandler(async (req, res) => {
   const { user, refreshToken, accessToken } = await authService.login(req.body);
 
@@ -98,6 +119,8 @@ export {
   registerCustomer,
   verifyEmail,
   resendVerificationEmail,
+  sendMobileRegistrationOTP,
+  verifyMobileRegistrationOTP,
   login,
   refreshToken,
   logout,

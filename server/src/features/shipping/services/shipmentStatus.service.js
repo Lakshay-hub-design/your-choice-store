@@ -5,7 +5,7 @@ const updateOrderStatusFromShipment = async ({ order, shipmentStatus, changedAt 
   const terminalOrderStatuses = [ORDER_STATUS.DELIVERED, ORDER_STATUS.CANCELLED, ORDER_STATUS.RTO];
 
   if (terminalOrderStatuses.includes(order.orderStatus)) {
-    return;
+    return false;
   }
 
   // Pickup scheduled: move the order into processing.
@@ -52,13 +52,13 @@ const updateOrderStatusFromShipment = async ({ order, shipmentStatus, changedAt 
   }
 
   if (shipmentStatus === SHIPMENT_STATUS.DELIVERED) {
-    await updateOrderStatus({
+    const statusChanged = await updateOrderStatus({
       order,
       status: ORDER_STATUS.DELIVERED,
       changedAt,
     });
 
-    return;
+    return statusChanged;
   }
 
   if (shipmentStatus === SHIPMENT_STATUS.RTO) {

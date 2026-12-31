@@ -1,8 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Eye, EyeOff, LockKeyhole, Mail, Phone, UserRound } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  Mail,
+  Phone,
+  UserRound,
+  ArrowLeft,
+  CheckCircle2,
+  RefreshCw,
+} from "lucide-react";
 import Image from "next/image";
 
 import { useRouter, useSearchParams } from "next/navigation";
@@ -10,7 +20,13 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { registerSchema } from "@/features/auth/schemas/registerSchema";
-import { registerCustomer } from "@/features/auth/services/authService";
+import {
+  registerCustomer,
+  sendMobileRegistrationOTP,
+  verifyMobileRegistrationOTP,
+} from "@/features/auth/services/authService";
+
+import useAuthStore from "@/store/authStore";
 
 import { sanitizeReturnTo } from "@/lib/authRedirect";
 import { Poppins } from "next/font/google";
@@ -25,6 +41,17 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
+  const [step, setStep] = useState("register");
+  const [pendingRegistration, setPendingRegistration] = useState(null);
+  const [otp, setOtp] = useState("");
+  const [otpError, setOtpError] = useState("");
+  const [otpMessage, setOtpMessage] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendTimer, setResendTimer] = useState(30);
+
+  const setAuth = useAuthStore((state) => state.setAuth);
+
   const router = useRouter();
 
   const searchParams = useSearchParams();
@@ -32,38 +59,61 @@ export default function RegisterPage() {
   const returnTo = searchParams.get("returnTo");
 
   const safeReturnTo = sanitizeReturnTo(returnTo);
+
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
     setError,
+    setValue,
   } = useForm({
     resolver: zodResolver(registerSchema),
-
     defaultValues: {
       fullName: "",
       email: "",
       phone: "",
       password: "",
       terms: false,
+      registerWith: "email",
     },
   });
 
   const onSubmit = async (data) => {
     try {
-      const payload = {
+      setError("root", { message: "" });
+
+      if (registerWith === "email") {
+        await registerCustomer({
+          fullName: data.fullName,
+          email: data.email,
+          phone: data.phone || "",
+          password: data.password,
+        });
+
+        router.push(`/verify-email?email=${encodeURIComponent(data.email)}`);
+
+        return;
+      }
+
+      const registrationData = {
         fullName: data.fullName,
-        email: data.email,
+        phone: data.phone,
+        email: data.email || "",
         password: data.password,
       };
 
-      if (data.phone) {
-        payload.phone = data.phone;
-      }
+      await sendMobileRegistrationOTP({
+        fullName: registrationData.fullName,
+        phone: registrationData.phone,
+        email: registrationData.email,
+      });
 
-      await registerCustomer(payload);
-
-      router.push(`/verify-email?email=${encodeURIComponent(data.email)}`);
+      // Keep password only in component memory until OTP verification.
+      setPendingRegistration(registrationData);
+      setOtp("");
+      setOtpError("");
+      setResendTimer(30);
+      setStep("verify-otp");
     } catch (error) {
       const message = error.response?.data?.message || "Registration failed. Please try again.";
 
@@ -73,6 +123,78 @@ export default function RegisterPage() {
       });
     }
   };
+
+  const handleVerifyOTP = async (event) => {
+    event.preventDefault();
+
+    if (!/^\d{6}$/.test(otp)) {
+      setOtpError("Please enter a valid 6-digit OTP.");
+      return;
+    }
+
+    if (!pendingRegistration) {
+      setOtpError("Registration session expired. Please register again.");
+      return;
+    }
+
+    try {
+      setIsVerifying(true);
+      setOtpError("");
+
+      const response = await verifyMobileRegistrationOTP({
+        phone: pendingRegistration.phone,
+        otp,
+        password: pendingRegistration.password,
+      });
+
+      const { user, accessToken } = response.data;
+
+      setAuth(user, accessToken);
+      setPendingRegistration(null);
+
+      router.replace(safeReturnTo || "/");
+    } catch (error) {
+      setOtpError(error.response?.data?.message || "OTP verification failed. Please try again.");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleResendOTP = async () => {
+    if (!pendingRegistration || resendTimer > 0 || isResending) {
+      return;
+    }
+
+    try {
+      setIsResending(true);
+      setOtpError("");
+      setOtpMessage("");
+
+      const response = await sendMobileRegistrationOTP({
+        fullName: pendingRegistration.fullName,
+        phone: pendingRegistration.phone,
+        email: pendingRegistration.email,
+      });
+
+      setOtp("");
+      setResendTimer(30);
+      setOtpMessage(response.message || "A new OTP has been sent.");
+    } catch (error) {
+      setOtpError(error.response?.data?.message || "Unable to resend OTP. Please try again.");
+    } finally {
+      setIsResending(false);
+    }
+  };
+
+  useEffect(() => {
+    if (step !== "verify-otp" || resendTimer <= 0) return;
+
+    const timer = setTimeout(() => {
+      setResendTimer((previous) => previous - 1);
+    }, 1000);
+
+    return () => clearTimeout(timer);
+  }, [step, resendTimer]);
 
   return (
     <main className="">
@@ -141,122 +263,245 @@ export default function RegisterPage() {
             </div>
 
             {/* Email / Mobile Toggle */}
-            <div className="mb-4 grid grid-cols-2 rounded-2xl bg-[#F8F6F4] p-1">
-              <button
-                type="button"
-                onClick={() => setRegisterWith("email")}
-                className={`flex h-10 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all ${
-                  registerWith === "email"
-                    ? "bg-white text-[#FF5A5F] shadow-sm ring-1 ring-[#FF5A5F]/30"
-                    : "text-[#6B7280]"
-                }`}
-              >
-                <Mail size={18} />
-                Email
-              </button>
+            {step === "register" && (
+              <div className="mb-4 grid grid-cols-2 rounded-2xl bg-[#F8F6F4] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegisterWith("email");
+                    setValue("registerWith", "email");
+                    setError("root", { message: "" });
+                  }}
+                  className={`flex h-10 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all ${
+                    registerWith === "email"
+                      ? "bg-white text-[#FF5A5F] shadow-sm ring-1 ring-[#FF5A5F]/30"
+                      : "text-[#6B7280]"
+                  }`}
+                >
+                  <Mail size={18} />
+                  Email
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setRegisterWith("mobile")}
-                className={`flex h-10 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all ${
-                  registerWith === "mobile"
-                    ? "bg-white text-[#FF5A5F] shadow-sm ring-1 ring-[#FF5A5F]/30"
-                    : "text-[#6B7280]"
-                }`}
-              >
-                <Phone size={18} />
-                Mobile
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegisterWith("mobile");
+                    setValue("registerWith", "mobile");
+                    setError("root", { message: "" });
+                  }}
+                  className={`flex h-10 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-all ${
+                    registerWith === "mobile"
+                      ? "bg-white text-[#FF5A5F] shadow-sm ring-1 ring-[#FF5A5F]/30"
+                      : "text-[#6B7280]"
+                  }`}
+                >
+                  <Phone size={18} />
+                  Mobile
+                </button>
+              </div>
+            )}
 
-            {/* Form */}
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-              <InputField
-                icon={<UserRound size={20} />}
-                type="text"
-                placeholder="Full Name"
-                {...register("fullName")}
-                error={errors.fullName?.message}
-              />
+            {/* Registration Form */}
+            {step === "register" && (
+              <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                <input type="hidden" {...register("registerWith")} />
 
-              {registerWith === "email" ? (
-                <>
-                  <InputField
-                    icon={<Mail size={20} />}
-                    type="email"
-                    placeholder="Email Address"
-                    {...register("email")}
-                    error={errors.email?.message}
-                  />
-
-                  <InputField
-                    icon={<Phone size={20} />}
-                    type="tel"
-                    placeholder="Mobile Number (Optional)"
-                  />
-                </>
-              ) : (
-                <>
-                  <InputField
-                    icon={<Phone size={20} />}
-                    type="tel"
-                    placeholder="Mobile Number"
-                    {...register("phone")}
-                    error={errors.phone?.message}
-                  />
-
-                  <InputField
-                    icon={<Mail size={20} />}
-                    type="email"
-                    placeholder="Email Address (Optional)"
-                  />
-                </>
-              )}
-
-              {/* Password */}
-              <PasswordField
-                placeholder="Password"
-                showPassword={showPassword}
-                setShowPassword={setShowPassword}
-                {...register("password")}
-                error={errors.password?.message}
-              />
-
-              {/* Terms */}
-              <label className="flex cursor-pointer items-start gap-3 pt-2">
-                <input
-                  type="checkbox"
-                  {...register("terms")}
-                  className="mt-1 h-4 w-4 accent-[#FF5A5F]"
+                <InputField
+                  icon={<UserRound size={20} />}
+                  type="text"
+                  placeholder="Full Name"
+                  {...register("fullName")}
+                  error={errors.fullName?.message}
                 />
 
-                <span className="text-sm leading-6 text-[#6B7280]">
-                  I agree to the{" "}
-                  <Link href="/terms" className="font-medium text-[#FF5A5F] hover:underline">
-                    Terms of Service
-                  </Link>{" "}
-                  and{" "}
-                  <Link href="/privacy" className="font-medium text-[#FF5A5F] hover:underline">
-                    Privacy Policy
-                  </Link>
-                </span>
-              </label>
+                {registerWith === "email" ? (
+                  <>
+                    <InputField
+                      icon={<Mail size={20} />}
+                      type="email"
+                      placeholder="Email Address"
+                      {...register("email")}
+                      error={errors.email?.message}
+                    />
 
-              {errors.root && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-                  <p className="text-sm text-red-600">{errors.root.message}</p>
+                    <InputField
+                      icon={<Phone size={20} />}
+                      type="tel"
+                      placeholder="Mobile Number (Optional)"
+                      {...register("phone")}
+                      error={errors.phone?.message}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <InputField
+                      icon={<Phone size={20} />}
+                      type="tel"
+                      placeholder="Mobile Number"
+                      maxLength={10}
+                      {...register("phone")}
+                      error={errors.phone?.message}
+                    />
+
+                    <InputField
+                      icon={<Mail size={20} />}
+                      type="email"
+                      placeholder="Email Address (Optional)"
+                      {...register("email")}
+                      error={errors.email?.message}
+                    />
+                  </>
+                )}
+
+                <PasswordField
+                  placeholder="Password"
+                  showPassword={showPassword}
+                  setShowPassword={setShowPassword}
+                  {...register("password")}
+                  error={errors.password?.message}
+                />
+
+                <label className="flex cursor-pointer items-start gap-3 pt-2">
+                  <input
+                    type="checkbox"
+                    {...register("terms")}
+                    className="mt-1 h-4 w-4 accent-[#FF5A5F]"
+                  />
+
+                  <span className="text-sm leading-6 text-[#6B7280]">
+                    I agree to the{" "}
+                    <Link href="/terms" className="font-medium text-[#FF5A5F] hover:underline">
+                      Terms of Service
+                    </Link>{" "}
+                    and{" "}
+                    <Link href="/privacy" className="font-medium text-[#FF5A5F] hover:underline">
+                      Privacy Policy
+                    </Link>
+                  </span>
+                </label>
+
+                {errors.terms && <p className="text-xs text-red-500">{errors.terms.message}</p>}
+
+                {errors.root?.message && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+                    <p className="text-sm text-red-600">{errors.root.message}</p>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="mt-2 h-11 w-full rounded-xl bg-[#FF5A5F] font-semibold text-white shadow-[0_10px_25px_rgba(255,90,95,0.22)] transition-all hover:-translate-y-0.5 hover:bg-[#f24d52] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isSubmitting
+                    ? registerWith === "mobile"
+                      ? "Sending OTP..."
+                      : "Creating Account..."
+                    : registerWith === "mobile"
+                      ? "Continue →"
+                      : "Create Account →"}
+                </button>
+              </form>
+            )}
+
+            {/* Mobile OTP Verification */}
+            {step === "verify-otp" && (
+              <div className="space-y-5">
+                <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#FF5A5F]/10">
+                  <Phone size={36} className="text-[#FF5A5F]" />
                 </div>
-              )}
 
-              {/* Submit */}
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="mt-2 h-11 w-full rounded-xl bg-[#FF5A5F] font-semibold text-white shadow-[0_10px_25px_rgba(255,90,95,0.22)] transition-all hover:-translate-y-0.5 hover:bg-[#f24d52] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {isSubmitting ? "Creating Account..." : "Create Account →"}
-              </button>
-            </form>
+                <div className="text-center">
+                  <h2 className="text-2xl font-bold text-[#242424]">Verify your mobile number</h2>
+
+                  <p className="mt-3 text-sm leading-6 text-[#6B7280]">
+                    We've sent a 6-digit verification code to
+                  </p>
+
+                  <p className="mt-1 font-semibold text-[#242424]">
+                    +91 {pendingRegistration?.phone}
+                  </p>
+                </div>
+
+                <form onSubmit={handleVerifyOTP} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="registration-otp"
+                      className="mb-2 block text-sm font-medium text-[#242424]"
+                    >
+                      Enter verification code
+                    </label>
+
+                    <input
+                      id="registration-otp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={otp}
+                      onChange={(event) => {
+                        const value = event.target.value.replace(/\D/g, "").slice(0, 6);
+
+                        setOtp(value);
+                        setOtpError("");
+                      }}
+                      placeholder="••••••"
+                      className="h-14 w-full rounded-xl border border-[#EDE9E6] bg-white text-center text-2xl font-semibold tracking-[0.6em] text-[#242424] transition outline-none focus:border-[#FF5A5F] focus:ring-4 focus:ring-[#FF5A5F]/10"
+                    />
+
+                    {otpError && (
+                      <p className="mt-2 text-center text-sm text-red-500">{otpError}</p>
+                    )}
+
+                    {otpMessage && (
+                      <p className="mt-2 text-center text-sm text-green-600">{otpMessage}</p>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isVerifying || otp.length !== 6}
+                    className="h-11 w-full rounded-xl bg-[#FF5A5F] font-semibold text-white shadow-[0_10px_25px_rgba(255,90,95,0.22)] transition-all hover:bg-[#f24d52] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isVerifying ? "Verifying..." : "Verify & Create Account →"}
+                  </button>
+                </form>
+
+                <div className="text-center">
+                  {resendTimer > 0 ? (
+                    <p className="text-sm text-[#6B7280]">
+                      Resend OTP in{" "}
+                      <span className="font-semibold text-[#242424]">{resendTimer}s</span>
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleResendOTP}
+                      disabled={isResending}
+                      className="inline-flex items-center gap-2 text-sm font-semibold text-[#FF5A5F] hover:underline disabled:opacity-60"
+                    >
+                      <RefreshCw size={16} className={isResending ? "animate-spin" : ""} />
+                      {isResending ? "Sending..." : "Resend OTP"}
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep("register");
+                    setOtp("");
+                    setOtpError("");
+                    setOtpMessage("");
+                    setPendingRegistration(null);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 text-sm font-medium text-[#6B7280] hover:text-[#242424]"
+                >
+                  <ArrowLeft size={16} />
+                  Back to registration
+                </button>
+              </div>
+            )}
 
             {/* Sign In */}
             <p className="mt-7 text-center text-sm text-[#6B7280]">

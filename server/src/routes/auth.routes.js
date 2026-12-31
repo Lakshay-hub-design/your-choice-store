@@ -12,6 +12,8 @@ import {
   resetPassword,
   changePassword,
   updateProfile,
+  sendMobileRegistrationOTP,
+  verifyMobileRegistrationOTP,
 } from "../controllers/auth.controller.js";
 
 import {
@@ -22,6 +24,8 @@ import {
   resetPasswordSchema,
   updateProfileSchema,
   changePasswordSchema,
+  sendMobileRegistrationOTPSchema,
+  verifyMobileRegistrationOTPSchema,
 } from "../validators/auth.validator.js";
 import authenticate from "../middlewares/authenticate.js";
 
@@ -37,6 +41,18 @@ router.post(
   "/resend-verification-email",
   validate(resendVerificationEmailSchema),
   resendVerificationEmail
+);
+
+router.post(
+  "/register/mobile/send-otp",
+  validate(sendMobileRegistrationOTPSchema),
+  sendMobileRegistrationOTP
+);
+
+router.post(
+  "/register/mobile/verify-otp",
+  validate(verifyMobileRegistrationOTPSchema),
+  verifyMobileRegistrationOTP
 );
 
 router.post("/login", validate(loginSchema), login);

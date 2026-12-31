@@ -26,6 +26,8 @@ import {
 } from "../features/notifications/services/sellerNotification.service.js";
 import { createAdminOrderNotification } from "./notification.service.js";
 
+import { sendCustomerOrderPlacedNotification } from "../features/notifications/services/customerNotification.service.js";
+
 import shippingService from "../features/shipping/services/shipping.service.js";
 import nimbuspostService from "../features/shipping/services/nimbuspost/nimbuspost.service.js";
 /**
@@ -252,6 +254,8 @@ const verifyOnlinePayment = async ({
     }).catch((error) => {
       console.error("Admin notification failed:", error);
     });
+
+    sendCustomerOrderPlacedNotification(result.order);
   }
 
   return result;
@@ -972,6 +976,8 @@ const placeCODOrder = async ({ userId, addressId, productId = null, idempotencyK
     }).catch((error) => {
       console.error("Admin order notification failed:", error);
     });
+
+    sendCustomerOrderPlacedNotification(order);
 
     return order;
   } catch (error) {

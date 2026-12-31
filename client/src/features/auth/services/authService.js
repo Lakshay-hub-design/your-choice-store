@@ -20,6 +20,18 @@ export const resendVerificationEmail = async (email) => {
   return response.data;
 };
 
+export const sendMobileRegistrationOTP = async (data) => {
+  const response = await api.post("/auth/register/mobile/send-otp", data);
+
+  return response.data;
+};
+
+export const verifyMobileRegistrationOTP = async (data) => {
+  const response = await api.post("/auth/register/mobile/verify-otp", data);
+
+  return response.data;
+};
+
 export const loginCustomer = async (data) => {
   const response = await api.post("/auth/login", data);
 

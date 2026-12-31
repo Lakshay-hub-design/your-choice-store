@@ -8,6 +8,8 @@ import shippingService from "../features/shipping/services/shipping.service.js";
 
 import { updateOrderStatusFromShipment } from "../features/shipping/services/shipmentStatus.service.js";
 
+import { sendCustomerOrderDeliveredNotification } from "../features/notifications/services/customerNotification.service.js";
+
 // Parse NimbusPost dates safely.
 const parseNimbusDate = (value) => {
   if (!value) return null;
@@ -234,6 +236,8 @@ const nimbuspostWebhook = asyncHandler(async (req, res) => {
   const ignoreForCurrentShipment =
     !isCancellationEvent && (isOldAwb || isDifferentAwb || isCancelledShipment);
 
+  let shouldNotifyCustomerDelivered = false;
+
   if (!ignoreForCurrentShipment) {
     // Update AWB only for the current valid shipment.
     if (incomingAwb) {
@@ -326,11 +330,15 @@ const nimbuspostWebhook = asyncHandler(async (req, res) => {
           shipment.selectionStatus = "BOOKED";
         }
 
-        await updateOrderStatusFromShipment({
+        const orderStatusChanged = await updateOrderStatusFromShipment({
           order,
           shipmentStatus: statusToApply,
           changedAt,
         });
+
+        if (statusToApply === SHIPMENT_STATUS.DELIVERED && orderStatusChanged) {
+          shouldNotifyCustomerDelivered = true;
+        }
 
         if (statusToApply === SHIPMENT_STATUS.PICKUP_CANCELLED) {
           shipment.selectionStatus = "PICKUP_CANCELLED";
@@ -358,6 +366,12 @@ const nimbuspostWebhook = asyncHandler(async (req, res) => {
   }
 
   await order.save();
+
+  if (shouldNotifyCustomerDelivered) {
+    sendCustomerOrderDeliveredNotification(order).catch((error) => {
+      console.error("Customer delivery notification failed:", error);
+    });
+  }
 
   console.log("NimbusPost webhook processing result:", {
     orderNumber: order.orderNumber,
