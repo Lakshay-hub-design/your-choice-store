@@ -472,7 +472,6 @@ const orderSchema = new mongoose.Schema(
       awbCode: {
         type: String,
         default: "",
-        index: true,
       },
 
       courierName: {

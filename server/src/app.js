@@ -5,7 +5,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import morgan from "morgan";
 import hpp from "hpp";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 
 import webhookRoutes from "./routes/webhook.route.js";
 
